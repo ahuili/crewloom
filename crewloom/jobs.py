@@ -285,7 +285,7 @@ class Jobs:
         state = session.state()
         room = get_room(state, rid)
         topic = get_topic(state, room, tid)
-        engine = pick(data, "engine", ("builtin", "codex", "claude", "workbuddy", "agy", "orca"))
+        engine = pick(data, "engine", ("builtin", *commands()))
         folders = []
         if engine != "builtin":
             require(engine in commands(), "没有找到选中的 Agent。", 409)

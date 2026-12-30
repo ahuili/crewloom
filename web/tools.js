@@ -843,7 +843,16 @@ async function exportGit(id) {
 }
 function ai(after) {
   const settings = x.state.ai;
-  const provider = after ? (x.state.tools.includes('codex') ? 'codex' : 'api') : settings.provider;
+  const agents = x.state.agents || [];
+  const modelAgents = agents.filter((agent) => agent.runnable && agent.canAnswer);
+  const provider = after
+    ? modelAgents[0]?.id || 'api'
+    : settings.provider === 'api' || settings.provider === 'offline' || modelAgents.some((agent) => agent.id === settings.provider)
+      ? settings.provider
+      : modelAgents[0]?.id || 'api';
+  const agentHint = agents.length
+    ? '本机已发现 ' + agents.map((agent) => agent.label + (agent.runnable ? '（可直接使用）' : '（桌面应用）')).join('、')
+    : '暂未发现本机 Agent';
   const form = modal(
     after ? '为私人草稿选择模型' : '模型与 Agent',
     field(
@@ -852,7 +861,7 @@ function ai(after) {
       select(
         'provider',
         [
-          ['codex', '本机 Codex CLI'],
+          ...modelAgents.map((agent) => [agent.id, '本机 ' + agent.label + ' CLI']),
           ['api', '内置 Agent · 兼容 Chat Completions'],
           ['offline', '本地摘录与检索'],
         ],
@@ -865,14 +874,14 @@ function ai(after) {
         'engine',
         '默认开发工具',
         select('engine', act('engines') || [], settings.engine),
-        '依赖本人电脑上的工具及登录状态。每次工作仍可以重选。',
+        agentHint + '。依赖本机工具及登录状态，每次工作仍可以重选。',
       ) +
       `<p class="hint">当前群的相关讨论、被引用的文件内容和你选中的资料会交给所选模型。开发结果先进入私人草稿。</p>`,
     after ? '保存并继续起草' : '保存设置',
     async (d) => {
-      if (after && d.provider === 'offline') throw Error('请选用本机 Codex 或兼容接口来生成草稿。');
-      if (d.provider === 'codex' && !x.state.tools.includes('codex'))
-        throw Error('这台 Mac 还没有检测到 Codex。可以选择兼容接口。');
+      if (after && d.provider === 'offline') throw Error('请选用本机 Agent 或兼容接口来生成草稿。');
+      if (d.provider !== 'api' && d.provider !== 'offline' && !modelAgents.some((agent) => agent.id === d.provider))
+        throw Error('这台 Mac 还没有检测到所选 Agent 的命令行。可以选择兼容接口。');
       await call('local.settings', { ...d, auto: !!d.auto, removeKey: !!d.removeKey });
       act('clearBrief');
       await refresh(true);

@@ -11,7 +11,17 @@ from .base import Problem, require
 from .data import fetch_json
 
 ENCODING = "utf-8"
-WORKBUDDY = Path("/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/dist/codebuddy-lite-wb.mjs")
+APP_DIRS = (Path.home() / "Applications", Path("/Applications"))
+AGENTS = {
+    "codex": ("Codex", "Codex.app", "codex"),
+    "claude": ("Claude Code", "Claude.app", "claude"),
+    "agy": ("Antigravity", "Antigravity.app", "agy"),
+    "deepseek": ("DeepSeek Harness", "DeepSeek Harness.app", "dsh"),
+    "workbuddy": ("WorkBuddy", "WorkBuddy.app", "codebuddy"),
+    "orca": ("Orca", "Orca.app", "orca"),
+}
+MODEL_AGENTS = ("codex", "claude", "deepseek")
+DSH = "DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
 
 
 def setup_path():
@@ -26,19 +36,39 @@ def setup_path():
 
 def commands():
     tools = {}
-    for key, name in (
-        ("codex", "codex"),
-        ("claude", "claude"),
-        ("agy", "agy"),
-        ("workbuddy", "codebuddy"),
-        ("orca", "orca"),
-    ):
+    for key, (_, _, name) in AGENTS.items():
         path = shutil.which(name)
+        # The unrelated distributed shell also installs a command called dsh.
+        if key == "deepseek" and path and not str(Path(os.path.realpath(path))).endswith("/" + DSH):
+            continue
         if path:
             tools[key] = [path]
-    if "workbuddy" not in tools and WORKBUDDY.is_file() and shutil.which("node"):
-        tools["workbuddy"] = [shutil.which("node"), str(WORKBUDDY)]
+    for root in APP_DIRS:
+        if "deepseek" not in tools and (root / DSH).is_file() and os.access(root / DSH, os.X_OK):
+            tools["deepseek"] = [str(root / DSH)]
+        script = root / "WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/dist/codebuddy-lite-wb.mjs"
+        if "workbuddy" not in tools and script.is_file() and (node := shutil.which("node")):
+            tools["workbuddy"] = [node, str(script)]
     return tools
+
+
+def agent_status(tools):
+    result = []
+    for key, (label, app, _) in AGENTS.items():
+        command = key in tools
+        if not command and not any((root / app).is_dir() for root in APP_DIRS):
+            continue
+        result.append(
+            {
+                "id": key,
+                "label": label,
+                "installed": True,
+                "runnable": command,
+                "canAnswer": command and key in MODEL_AGENTS,
+                "source": "命令行" if command else "桌面应用",
+            }
+        )
+    return result
 
 
 def stop(proc):
@@ -162,7 +192,7 @@ class Execution:
 
     def model(self, private, folder, prompt):
         config = private.get("setting", "ai", {})
-        provider = config.get("provider", "codex" if "codex" in commands() else "offline")
+        provider = config.get("provider", "offline")
         self.checkpoint()
         if provider == "api":
             body = {
@@ -187,8 +217,24 @@ class Execution:
                 raise Problem("模型响应格式不符合 Chat Completions 接口。", 502)
         if provider == "offline":
             raise Problem("当前使用本地摘录，可在「我的搭档」里设置模型。", 409)
-        cmd = commands().get("codex")
-        require(cmd, "请先安装并登录本机 Codex，或在「我的搭档」里切换模型。", 409)
+        require(provider in MODEL_AGENTS, "请重新选择搭档模型。", 409)
+        cmd = commands().get(provider)
+        require(cmd, "找不到搭档的命令行，请在「我的连接」中重新选择模型。", 409)
+        if provider == "claude":
+            args = cmd + [
+                "--print",
+                "--tools", "",
+                "--strict-mcp-config",
+                "--mcp-config", '{"mcpServers":{}}',
+                "--settings", '{"disableAllHooks":true}',
+                "--disable-slash-commands",
+                "--permission-mode", "dontAsk",
+                "--no-session-persistence",
+            ]
+            return self.process(args, prompt, folder, 125)[:48000]
+        if provider == "deepseek":
+            args = cmd + ["headless", "--permission-mode", "read-only", "--approval-policy", "never"]
+            return self.process(args + ["-"], prompt, folder, 125)[:48000]
         args = cmd + [
             "exec",
             "--ephemeral",
@@ -223,6 +269,12 @@ class Execution:
         require(cmd, "没有找到这个本机 Agent，请先安装并登录。", 409)
         if thread:
             require(re.fullmatch("[a-zA-Z0-9:_-]{1,180}", thread), "无法恢复之前的会话。", 409)
+        if engine == "deepseek":
+            require(not model, "请在 DeepSeek Harness 中设置模型。", 400)
+            args = cmd + ["headless", "--permission-mode", "workspace-write", "--approval-policy", "ask"]
+            if thread:
+                args += ["--session-id", thread]
+            return self.process(args + ["-"], prompt, path, 3600)[:48000]
         option = ["--model", model] if model else []
         if engine == "codex":
             args = (

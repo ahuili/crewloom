@@ -52,6 +52,7 @@ const engines = {
   workbuddy: 'WorkBuddy',
   orca: 'Orca',
   builtin: '内置 Agent',
+  deepseek: 'DeepSeek Harness',
 };
 let accountType = '',
   mounted = '',
@@ -69,13 +70,19 @@ function welcome(view = 'register') {
   const known = localStorage.getItem('crewloom.lastLogin') || '';
   const host = localStorage.getItem('crewloom.lastHost') || '';
   const needSignIn = login || (join && accountType === 'known');
+  const agents = x.boot.agents || [];
+  const runnableAgents = agents.filter((agent) => agent.runnable);
+  const defaultEngine = runnableAgents.find((agent) => agent.id === 'codex')?.id || runnableAgents[0]?.id || '';
+  const agentSummary = agents
+    .map((agent) => agent.label + (agent.runnable ? ' · 可直接使用' : ' · 已安装桌面应用'))
+    .join('，');
   $('#app').innerHTML =
     `<main class="welcome"><div class="onboard"><section class="welcomeArt"><div class="row wordmark">${mark}<strong>Crewloom</strong></div>
     <div class="artBody"><h1>从一句客户原话，<br>到团队交付。</h1>
     <div class="sample"><div class="spread"><b>${icon('MessageSquareText')} 客户数据接入</b><small>示例</small></div>
     <div class="sampleLine row"><span class="avatar tint1">陈</span><div><h3>陈悦 <small>业务</small></h3>客户希望能按门店核对订单。</div></div>
     <div class="sampleLine row"><span class="avatar robot">${icon('Bot', 18)}</span><div><h3>阿拓 <small>周宁的搭档</small></h3>3 家样本中有 1 家退款金额不符。</div></div>
-    <section class="miniBrief"><b>${icon('Sparkles')} 项目实报</b><p>联调通过，仍需核对退款口径</p><small>${icon('SquareTerminal', 14)} 转入 Codex　 ${icon('ArrowRight', 12)}　发回群里验收</small></section></div></div>
+    <section class="miniBrief"><b>${icon('Sparkles')} 项目实报</b><p>联调通过，仍需核对退款口径</p><small>${icon('SquareTerminal', 14)} 转入 ${esc(engines[defaultEngine] || '本机 Agent')}　 ${icon('ArrowRight', 12)}　发回群里验收</small></section></div></div>
     <small class="credits">Crewloom for Mac　${esc(x.boot.version || '')}</small></section>
     <section class="welcomeForm"><div class="row wordmark mobile">${mark}<strong>Crewloom</strong></div><div class="toggle">${[
       ['register', '创建团队'],
@@ -93,7 +100,9 @@ function welcome(view = 'register') {
     ${!needSignIn ? `<div class="twocol">${field('name', '你的姓名', input('name', '怎么称呼你', '', 'required maxlength="32" autocomplete="name"'))}${field('bot', '搭档名字', input('bot', '默认用姓名 + 助手', '', 'maxlength="36"'))}</div>` : ''}
     ${field('login', '登录账号', input('login', '可用中文、英文或邮箱', needSignIn ? known : '', 'required minlength="2" maxlength="80" autocomplete="username"'))}
     ${field('password', '密码', input('password', '至少 8 位', '', 'type="password" required minlength="8" autocomplete="' + (needSignIn ? 'current-password' : 'new-password') + '"'))}
-    ${!needSignIn && x.boot.tools?.includes('codex') ? check('auto', '用本机 Codex 整理群资料、生成实报和答疑', true) : ''}
+    ${create && runnableAgents.length ? field('engine', '默认开发 Agent', select('engine', runnableAgents.map((agent) => [agent.id, agent.label]), defaultEngine), agentSummary) : ''}
+    ${create && agents.some((agent) => agent.runnable && agent.canAnswer) ? check('auto', '启用本机 Agent 自动整理群资料、生成实报和答疑', true) : ''}
+    ${create && !runnableAgents.length ? '<p class="help">暂未检测到可直接运行的本机 Agent。创建后可以在设置里接入兼容接口，或安装本机 Agent。</p>' : ''}
     <div id="signError" role="alert"></div>
     <button type="submit" class="btn primary full">${join ? '加入团队' : login ? '登录' : '创建并进入项目群'}${icon('ArrowRight')}</button>
     </form><p class="help">${create ? '这台 Mac 将保存团队数据。邀请同事时可以开启局域网协作。' : join ? '邀请将连接到同事的团队主机，你的搭档和私人资料留在本机。' : '登录注册时使用的团队主机。'}</p>

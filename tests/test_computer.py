@@ -52,9 +52,12 @@ class ComputerUseTest(unittest.TestCase):
         return self.app.session(cookie), result["location"]
 
     def test_probe_and_state_are_read_only_and_have_no_permissions_operation(self):
+        boot = self.app.request("boot", {}, "")
         probe = self.owner.dispatch("local.computer", {"action": "probe"})
         state = self.owner.dispatch("local.computer", {"action": "state"})
         screenshot = self.owner.dispatch("local.computer", {"action": "screenshot"})
+        self.assertIn("agents", boot)
+        self.assertTrue(all({"id", "label", "installed", "runnable", "source"} <= set(agent) for agent in boot["agents"]))
         self.assertEqual(probe["provider"], "crewloom")
         self.assertEqual(state["frontmost"], "Test App")
         self.assertEqual(screenshot["mime"], "image/png")

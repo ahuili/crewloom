@@ -28,7 +28,7 @@ from .repositories import (
     working_changes,
     worktree_source,
 )
-from .runners import commands, setup_path
+from .runners import MODEL_AGENTS, agent_status, commands, setup_path
 from .sources import (
     DATABASE,
     FOLDERS,
@@ -98,11 +98,12 @@ class Session:
         return get_room(self.state(), rid)
 
     def settings(self):
-        provider = "codex" if "codex" in self.app.tools else "offline"
+        provider = next((key for key in MODEL_AGENTS if key in self.app.tools), "offline")
+        engine = next(iter(self.app.tools), "codex")
         return self.local.get(
             "setting",
             "ai",
-            {"provider": provider, "auto": True, "engine": "codex", "model": "", "url": "", "auth": False},
+            {"provider": provider, "auto": True, "engine": engine, "model": "", "url": "", "auth": False},
         )
 
     def source(self, key, rid=None):
@@ -121,6 +122,7 @@ class Session:
                     admin=self.admin,
                     peer=self.peer or self.app.sharing.peer,
                     tools=list(self.app.tools),
+                    agents=agent_status(self.app.tools),
                     ai=self.settings(),
                     speech=self.app.speech.available(),
                     speechSettings=self.speech_config(),
@@ -224,12 +226,16 @@ class Session:
 
     def local_settings(self, data):
         old = self.settings()
-        provider = pick(data, "provider", ("codex", "offline", "api"))
+        provider = pick(data, (*MODEL_AGENTS, "offline", "api"))
+        available = tuple(dict.fromkeys(("codex", *self.app.tools)))
+        current = old.get("engine") if old.get("engine") in available else next(
+            (engine for engine in available if engine in self.app.tools), "codex"
+        )
         new = {
             "id": "ai",
             "provider": provider,
             "auto": data.get("auto") is True,
-            "engine": pick(data, "engine", ("codex", "claude", "workbuddy", "agy", "orca"), "codex"),
+            "engine": pick(data, "engine", available, current),
             "url": "",
             "auth": False,
             "model": "",
@@ -712,6 +718,9 @@ class Desktop:
             self.session(cookie).local.put(
                 "setting", {"id": "ai", "provider": "offline", "auto": False, "engine": "codex"}
             )
+        if action == "register" and data.get("engine") in self.tools:
+            session = self.session(cookie)
+            session.local.put("setting", {**session.settings(), "engine": data["engine"]})
         return cookie, result
 
     def request(self, op, data, cookie):
@@ -719,6 +728,7 @@ class Desktop:
             return {
                 "version": VERSION,
                 "tools": list(self.tools),
+                "agents": agent_status(self.tools),
                 "peers": list(self.store.pref("peers", {}).values()),
                 "registered": bool(self.store.pref("admin")),
                 "hasSession": bool(cookie),

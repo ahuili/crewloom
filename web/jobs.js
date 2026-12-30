@@ -175,10 +175,16 @@ function dev() {
    ${releases.map((p) => (p.kind === 'delivery' ? act('assetCard', p) : act('listButton', label(p), [p.meta.phase, p.meta.repo, p.meta.release, when(p.created)].filter(Boolean).join(' · '), 'locate', p.id, 'CheckCheck'))).join('')}`;
 }
 function engines() {
-  return ['codex', 'claude', 'agy', 'workbuddy', 'orca'].map((id) => [
-    id,
-    act('engine', id) + (exists(id) ? '' : ' · 未检测到'),
-  ]);
+  const detected = x.state.agents || [];
+  const runnable = detected.filter((agent) => agent.runnable).map((agent) => agent.id);
+  const current = x.state.ai?.engine;
+  const ids = [...new Set([...runnable, ...(current && current !== 'builtin' ? [current] : [])])];
+  if (!ids.length) ids.push('codex');
+  return ids.map((id) => {
+    const agent = detected.find((entry) => entry.id === id);
+    const suffix = exists(id) ? '' : agent?.installed ? ' · 桌面应用（需配置命令行）' : ' · 未检测到';
+    return [id, act('engine', id) + suffix];
+  });
 }
 async function reviseVerdict(id) {
   const verdict = findPost(id) || (await call('get', { post: id }));
@@ -259,7 +265,7 @@ async function prepare(
   </div>`
     : '';
   const configuration = builtin
-    ? `<p class="hint">通过 ${esc(x.state.ai.provider === 'codex' ? '本机 Codex' : x.state.ai.model || '内置 Agent')} 生成私人草稿。</p>`
+    ? `<p class="hint">通过 ${esc(x.state.ai.provider === 'offline' ? '本地摘录' : act('engine', x.state.ai.engine || 'codex'))} 生成私人草稿。</p>`
     : `<div class="twocol">${field('engine', '开发工具', select('engine', engines(), engine, previous ? 'disabled' : ''))}${field('model', '模型', input('model', '使用工具默认值', previous?.model || ''))}</div>${heading('工作目录', !previous ? btn('选择目录', 'jobFolder', '', 'FolderOpen', 'text mini') : '')}<div id="jobFolders">${dirs
         .filter((s) => !previous || selected.includes(s.id))
         .map(folderLine)

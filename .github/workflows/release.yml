@@ -46,7 +46,8 @@ jobs:
           codesign --verify --deep --strict output/Crewloom.app
           unzip -t output/Crewloom-Mac-arm64.zip
 
-      - name: Publish private release
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
