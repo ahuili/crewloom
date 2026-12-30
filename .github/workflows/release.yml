@@ -34,6 +34,8 @@ jobs:
       - name: Check Python and Web sources
         run: |
           .work/runtime/bin/ruff check crewloom tests
+          node --check web/workspace.js
+          node --check web/jobs.js
           node --check web/tools.js
           node --check web/app.js
           node --check web/core.js

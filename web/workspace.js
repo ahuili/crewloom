@@ -443,9 +443,14 @@ function portfolio(key = '') {
 function workbench() {
   const rooms = x.state.rooms.filter((r) => r.team === x.team);
   const roomName = (id) => room(id)?.name || '项目群';
-  const jump = (title, hint, roomId, topicId, glyph = 'MessageSquareText') =>
-    '<button class="workbenchItem" type="button" data-action="selectGroup" data-id="' + esc(roomId) + '" data-topic="' + esc(topicId || '') + '">' + icon(glyph, 16) + '<span class="flex"><b>' + esc(title) + '</b><small>' + esc(hint) + '</small></span>' + icon('ChevronRight', 15) + '</button>';
-  const pending = x.state.asks
+  const jump = (title, hint, roomId, topicId, glyph = 'MessageSquareText', tab = 'report') =>
+    '<button class="workbenchItem" type="button" data-action="selectGroup" data-id="' + esc(roomId) + '" data-topic="' + esc(topicId || '') + '" data-tab="' + esc(tab) + '">' + icon(glyph, 16) + '<span class="flex"><b>' + esc(title) + '</b><small>' + esc(hint) + '</small></span>' + icon('ChevronRight', 15) + '</button>';
+  const jumpJob = (title, hint, job) =>
+    '<button class="workbenchItem" type="button" data-action="workbenchJob" data-id="' + esc(job.id) + '">' + icon('SquareTerminal', 16) + '<span class="flex"><b>' + esc(title) + '</b><small>' + esc(hint) + '</small></span>' + icon('ChevronRight', 15) + '</button>';
+  const latestAsset = (post) =>
+    !post.meta.family ||
+    !byRoom(post.room).some((other) => !other.removed && other.seq > post.seq && other.meta.family === post.meta.family);
+  const pendingRequests = x.state.asks
     .filter((a) => a.owner === member().id && ['accepted', 'pending', 'answering', 'queued'].includes(a.state))
     .slice(0, 5)
     .map((a) => {
@@ -461,6 +466,37 @@ function workbench() {
         : '';
     })
     .join('');
+  const pendingJobs = x.private.jobs
+    .filter((j) => j.state === 'done' && !j.published && rooms.some((r) => r.id === j.room) && j.engine !== 'builtin')
+    .slice(0, 5)
+    .map((j) => jumpJob('待发布开发交付', roomName(j.room) + ' · ' + j.title, j))
+    .join('');
+  const pendingDeliveries = rooms
+    .flatMap((r) => byRoom(r.id).filter((p) => p.kind === 'delivery' && p.meta.status === 'review' && !p.meta.verdict && latestAsset(p)))
+    .slice(-5)
+    .map((p) => jump('待验收交付', roomName(p.room) + ' · ' + label(p, 50), p.room, p.topic, 'CheckCheck', 'dev'))
+    .join('');
+  const returned = rooms
+    .flatMap((r) =>
+      byRoom(r.id).filter(
+        (p) =>
+          p.kind === 'verdict' &&
+          p.meta.status === 'returned' &&
+          !byRoom(p.room).some((other) => other.seq > p.seq && other.kind === 'verdict' && other.reply === p.reply),
+      ),
+    )
+    .slice(-5)
+    .map((p) => jump('交付被退回', roomName(p.room) + ' · ' + label(p, 50), p.room, p.topic, 'RotateCcw', 'dev'))
+    .join('');
+  const retests = x.state.bugs
+    .filter((b) => b.team === x.team && b.state === 'retest')
+    .map((b) => {
+      const source = b.sources.find((item) => item.result === 'retest');
+      const post = source && findPost(source.post);
+      return post ? jump('等待复测结果', roomName(post.room) + ' · #' + b.id + ' · ' + b.title, post.room, post.topic, 'Bug', 'dev') : '';
+    })
+    .join('');
+  const pending = pendingRequests + pendingJobs + pendingDeliveries + returned + retests;
   const latest = rooms
     .flatMap((r) => byRoom(r.id).filter((p) => !p.removed).map((p) => ({ ...p, roomName: r.name })))
     .sort((a, b) => b.seq - a.seq)
@@ -479,7 +515,7 @@ function workbench() {
   modal(
     '工作台',
     '<p class="hint workbenchIntro">把多个项目群里需要你回到现场的工作放在一起。点击任意一项即可回到对应群聊和需求。</p><div class="workbenchGrid">' +
-      section('等我确认', 'Bot 已经准备好，等待你决定是否执行。', pending, 'Inbox') +
+      section('待我决定', '把执行、交付、退回和复测集中到一处，逐项查看证据再拍板。', pending, 'Inbox') +
       section('风险与阻塞', '从近期群消息中识别需要继续追踪的事项。', risks, 'CircleAlert') +
       section('最近动态', '团队最新产生的讨论、成果和交付。', latest, 'History') +
       '</div>',
@@ -568,7 +604,13 @@ acts({
   workbench,
   teamSearch,
   openTopic,
-  selectGroup: (id, b) => go({ room: id, topic: b.dataset.topic }, 'report'),
+  selectGroup: (id, b) => go({ room: id, topic: b.dataset.topic }, b.dataset.tab || 'report'),
+  workbenchJob: async (id) => {
+    const job = x.private.jobs.find((item) => item.id === id);
+    if (!job) throw Error('找不到这项本机交付。');
+    go(job, 'dev');
+    await act('job', id);
+  },
   listButton,
   peopleChecks,
   about: () =>

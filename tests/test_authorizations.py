@@ -425,6 +425,37 @@ class DeviceTest(unittest.TestCase):
             job.run()
         return self.owner.job(key)
 
+    def test_development_plan_is_saved_and_sent_to_agent(self):
+        folder = self.path / "planned-repo"
+        folder.mkdir()
+        source = setup(self.owner, {**self.where, "path": str(folder), "type": "code"})
+        seen = []
+
+        def execute(engine, path, prompt, thread, model):
+            seen.append(prompt)
+            return "已按计划完成"
+
+        with patch("crewloom.jobs.status", return_value={"git": False}):
+            job = self.run_development(
+                {
+                    **self.where,
+                    "folders": [source["id"]],
+                    "engine": "codex",
+                    "title": "计划卡测试",
+                    "task": "完成一项小改动",
+                    "plan": {
+                        "goal": "让验收入口可见",
+                        "evidence": "当前项目群的交付消息",
+                        "acceptance": "运行回归并保留结果",
+                        "limits": "只改选定目录",
+                    },
+                },
+                execute,
+            )
+        self.assertEqual(job["plan"]["goal"], "让验收入口可见")
+        self.assertIn("开工前计划", seen[0])
+        self.assertIn("只改选定目录", seen[0])
+
     def test_retry_incomplete_repository_keeps_successful_work_and_source_grants(self):
         folders = []
         for name in ("wallet", "insights"):

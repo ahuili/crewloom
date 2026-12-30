@@ -1,4 +1,4 @@
-"""Build a private, ad-hoc signed macOS app. No account or workspace state is included."""
+"""Build an ad-hoc signed macOS app. No account or workspace state is included."""
 
 import argparse
 import hashlib

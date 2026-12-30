@@ -249,6 +249,10 @@ async function prepare(
     topic().title + (builtin ? ' · 方案' : ' · 开发交付');
   const titleLabel = builtin ? '我的搭档 · 私下工作' : '转入本机开发';
   const scope = `<div class="contextBox"><small>${esc(room().name)} · ${esc(topic().title)}</small><p>${esc(why)}</p><small>自动带入相关群讨论、决定和验收依据</small></div>`;
+  const plan = previous?.plan || {};
+  const planCard = builtin
+    ? ''
+    : `<details class="planCard" open><summary>开工前计划</summary><p class="hint">先把目标、依据、验收和执行边界写清楚，Agent 会把这份计划带进工作目录。</p>${field('goal', '目标', area('goal', '这轮要解决什么问题', plan.goal || initial, 'required maxlength=2400 rows=2'))}${field('evidence', '依据', area('evidence', '哪些群消息、文件或决定支持本轮工作', plan.evidence || (p ? label(p, 360) : '当前群讨论、决定和验收依据'), 'required maxlength=2400 rows=2'))}${field('acceptance', '验收条件', area('acceptance', '完成后如何证明已经达到目标', plan.acceptance || '运行相关测试，说明实际结果并保留验证证据。', 'required maxlength=2400 rows=2'))}${field('limits', '执行边界', area('limits', '允许改动和必须避免的动作', plan.limits || '只改选定工作目录，不提交、推送、发布或部署。', 'required maxlength=2400 rows=2'))}</details>`;
   const folderLine = (s) =>
     check(
       'folders',
@@ -286,6 +290,7 @@ async function prepare(
           'required maxlength="10000" rows="3"',
         ),
       ) +
+      planCard +
       configuration +
       (material?.localFile ? `<p class="hint">附上 ${esc(material.localFile)}</p>` : '') +
       `<details ${material?.note ? 'open' : ''}><summary>标题和个人参考资料</summary>${field('title', '成果标题', input('title', '', title.slice(0, 145), 'required maxlength="150"'))}${notes.map((s) => check('notes', s.name, s.id === material?.note, s.id)).join('')}</details>`,
@@ -306,6 +311,7 @@ async function prepare(
         folders,
         engine: worker,
         notes: chosen(f, 'notes'),
+        plan: builtin ? {} : { goal: d.goal, evidence: d.evidence, acceptance: d.acceptance, limits: d.limits },
         ask,
         previous: previous?.id || '',
         request: req,
