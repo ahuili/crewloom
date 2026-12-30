@@ -26,6 +26,7 @@ jobs:
           python -m venv .work/runtime
           .work/runtime/bin/python -m pip install --upgrade pip
           .work/runtime/bin/python -m pip install -r requirements.txt
+          .work/runtime/bin/python -m pip install ruff
 
       - name: Run regression tests
         run: .work/runtime/bin/python -m unittest discover -s tests -v
