@@ -23,13 +23,15 @@ class PrivateSettings:
 class RunnerTest(unittest.TestCase):
     def test_agent_status_marks_installed_desktop_apps_without_a_command(self):
         agents = {"deepseek": ("DeepSeek Harness", "DeepSeek Harness.app", "dsh")}
-        with patch("crewloom.runners.AGENTS", agents):
-            statuses = agent_status({})
-            self.assertEqual(statuses[0]["runnable"], False)
-            self.assertEqual(statuses[0]["canAnswer"], False)
-            statuses = agent_status({"deepseek": ["dsh"]})
-            self.assertEqual(statuses[0]["runnable"], True)
-            self.assertEqual(statuses[0]["canAnswer"], True)
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "DeepSeek Harness.app").mkdir()
+            with patch("crewloom.runners.AGENTS", agents), patch("crewloom.runners.APP_DIRS", (Path(temp),)):
+                statuses = agent_status({})
+                self.assertEqual(statuses[0]["runnable"], False)
+                self.assertEqual(statuses[0]["canAnswer"], False)
+                statuses = agent_status({"deepseek": ["dsh"]})
+                self.assertEqual(statuses[0]["runnable"], True)
+                self.assertEqual(statuses[0]["canAnswer"], True)
 
     def test_deepseek_model_uses_its_own_headless_cli(self):
         run = Execution()
