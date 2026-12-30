@@ -1,0 +1,8 @@
+.work/
+output/
+.data/
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+*.spec

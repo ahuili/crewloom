@@ -1,0 +1,56 @@
+name: Build Crewloom release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build dependencies
+        run: |
+          python -m venv .work/runtime
+          .work/runtime/bin/python -m pip install --upgrade pip
+          .work/runtime/bin/python -m pip install -r requirements.txt
+
+      - name: Run regression tests
+        run: .work/runtime/bin/python -m unittest discover -s tests -v
+
+      - name: Check Python and Web sources
+        run: |
+          .work/runtime/bin/ruff check crewloom tests
+          node --check web/tools.js
+          node --check web/app.js
+          node --check web/core.js
+
+      - name: Build signed package
+        run: .work/runtime/bin/python mac/build.py --zip
+
+      - name: Verify package
+        run: |
+          codesign --verify --deep --strict output/Crewloom.app
+          unzip -t output/Crewloom-Mac-arm64.zip
+
+      - name: Publish private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            output/Crewloom-Mac-arm64.zip \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Crewloom ${GITHUB_REF_NAME}" \
+            --generate-notes
