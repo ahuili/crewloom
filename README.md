@@ -2,7 +2,7 @@
 
 Crewloom（同场协作）把客户原话、会议记录、团队决定和开发交付留在同一个项目群。每个人可以直接发言，也可以带自己的 Bot 参加。应用适用于 Apple Silicon Mac，系统要求 macOS 14 或更高版本。
 
-[打开桌面应用](./output/Crewloom.app) · [Mac 压缩包](./output/Crewloom-Mac-arm64.zip) · [项目群实图](./output/Crewloom-项目群.png) · [工作台实图](./output/Crewloom-工作台.png) · [会中简报实图](./output/Crewloom-会中简报.png)
+[打开桌面应用](./output/Crewloom.app) · [Mac 压缩包](./output/Crewloom-Mac-arm64.zip) · [GitHub Releases](https://github.com/ahuili/crewloom/releases/latest) · [项目群实图](./output/Crewloom-项目群.png) · [工作台实图](./output/Crewloom-工作台.png) · [会中简报实图](./output/Crewloom-会中简报.png)
 
 ## 项目归属
 
@@ -11,6 +11,31 @@ Crewloom 是独立于 Mica 的产品和 Orca 项目，代码目录是
 /Users/arthurli/Mine/si/产品设计/2026-12-29-Crewloom团队协作，仅作为历史设计与交付资料。
 
 当前开发对话使用 Orca 工作区，Crewloom 运行时不依赖 Orca 进程、CLI 或 session。源码仓库现已公开，Release 由 GitHub Actions 在推送 `v*` 标签后构建。当前 output 包已按本轮 UI 和 Computer Use 改动重建，并通过内置服务健康检查，尚未做 Apple 公证或对外发版。
+
+## 安装
+
+Crewloom 支持 Apple Silicon Mac，系统要求 macOS 14 或更新版本。安装包使用 ad-hoc 签名，没有 Apple Developer ID 时首次打开可能需要在「系统设置 → 隐私与安全性」中允许。
+
+### Homebrew
+
+```sh
+brew tap ahuili/tap
+brew install --cask ahuili/tap/crewloom
+```
+
+升级使用 `brew upgrade --cask crewloom`。
+
+### 一行安装脚本
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ahuili/crewloom/main/scripts/install.sh | bash
+```
+
+脚本从 GitHub Release 下载最新 arm64 ZIP，校验可用的 SHA-256 摘要，安装到「应用程序」并打开。测试或内网分发时可以设置 `CREWLOOM_ZIP`、`CREWLOOM_DEST` 和 `CREWLOOM_NO_OPEN=1`。
+
+### 手动下载
+
+从 [GitHub Releases](https://github.com/ahuili/crewloom/releases/latest) 下载 `Crewloom-Mac-arm64.zip`，解压后将 `Crewloom.app` 拖到「应用程序」。
 
 ## 第一次使用
 
@@ -77,7 +102,7 @@ open output/Crewloom.app
 
 ## 本轮验证范围
 
-- 51 项自动化回归测试通过。已在一台 Mac 上通过独立进程、浏览器账号和 TLS 验证多人协作、同名 @、权限变化、成果版本和跨群撤回，并覆盖 Computer Use 的只读探测、主人确认、一次性执行、账号隔离和敏感文本审计边界，以及本机 Agent 探测和 DeepSeek Harness CLI 边界。覆盖 390 至 2560 像素的 14 档窗口宽度。
+- 52 项自动化回归测试通过。已在一台 Mac 上通过独立进程、浏览器账号和 TLS 验证多人协作、同名 @、权限变化、成果版本和跨群撤回，并覆盖 Computer Use 的只读探测、主人确认、一次性执行、账号隔离和敏感文本审计边界，以及本机 Agent 探测和 DeepSeek Harness CLI 边界。覆盖 390 至 2560 像素的 14 档窗口宽度。
 - 使用合成中文音频验证千问实时字幕、本机听写、会中简报、纠错、重转写、回听、断线恢复和报告更新。三段样本在连接建立后从开始送入音频到收到第一段中间文字约 0.43 至 0.47 秒。一次长录音在第 32 秒交由另一账号从原文件续接，最终时长 96.111 秒，群里有一份纪要。另经 Swift 音频转换和 WKWebView 消息桥验证合成输入。设备锁屏期间，麦克风实录、系统目录面板的最终人工确认和两台实体 Mac 之间的协作仍待验证。
 - 使用临时 Git 仓库和本机 PostgreSQL 汇总数据，验证只读统计、业务过滤、资料仓库冲突和重试。实际运行 Codex 修改示例代码、测试、退回续接和再次验收。Antigravity 已实测运行及续接。部分失败、渠道回执和兼容 API 使用受控测试输入。
 - 真实 Gitee、Hologres、飞书和企业微信仍待各自环境联调。Claude Code 账号当前停用，WorkBuddy 尚未登录。Orca 已核对本机命令接口，完整外部项目接力仍待验证。

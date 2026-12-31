@@ -43,6 +43,11 @@ jobs:
       - name: Build signed package
         run: .work/runtime/bin/python mac/build.py --zip
 
+      - name: Check installation entrypoint and checksum
+        run: |
+          sh scripts/test-install.sh
+          shasum -a 256 output/Crewloom-Mac-arm64.zip > output/SHA256SUMS
+
       - name: Verify package
         run: |
           codesign --verify --deep --strict output/Crewloom.app
@@ -54,10 +59,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" output/Crewloom-Mac-arm64.zip --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release upload "${GITHUB_REF_NAME}" output/Crewloom-Mac-arm64.zip output/SHA256SUMS --repo "${GITHUB_REPOSITORY}" --clobber
           else
             gh release create "${GITHUB_REF_NAME}" \
               output/Crewloom-Mac-arm64.zip \
+              output/SHA256SUMS \
               --repo "${GITHUB_REPOSITORY}" \
               --title "Crewloom ${GITHUB_REF_NAME}" \
               --generate-notes

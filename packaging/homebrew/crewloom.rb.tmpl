@@ -1,0 +1,39 @@
+cask "crewloom" do
+  version "{{VERSION}}"
+  sha256 "{{SHA256}}"
+
+  url "https://github.com/{{OWNER}}/{{REPO}}/releases/download/v#{version}/Crewloom-Mac-arm64.zip"
+  name "Crewloom"
+  desc "Team workspace for discussions, decisions, deliveries and local agents"
+  homepage "https://github.com/{{OWNER}}/{{REPO}}"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  depends_on arch: :arm64
+  depends_on macos: :sonoma
+
+  app "Crewloom.app"
+
+  crewloom_app = "#{appdir}/Crewloom.app"
+  new_brew = HOMEBREW_VERSION.to_i >= 6
+  if new_brew
+    postflight_steps do
+      run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", crewloom_app], must_succeed: false
+    end
+  else
+    postflight do
+      system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", crewloom_app], must_succeed: false
+    end
+  end
+
+  uninstall quit: "app.crewloom.desktop"
+
+  zap trash: [
+    "~/Library/Application Support/Crewloom",
+    "~/Library/Logs/Crewloom",
+    "~/Library/Preferences/app.crewloom.desktop.plist",
+  ]
+end
