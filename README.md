@@ -100,9 +100,23 @@ open output/Crewloom.app
 
 开发时可用 `.work/runtime/bin/python run.py --port 47901 --team-port 47902 --data .work/dev` 打开隔离实例。可选参数 `--bind-bailian` 接受本机配置文件路径，识别 `BAILIAN_API_KEY` 或 `DASHSCOPE_API_KEY` 及可选的 `BAILIAN_BASE_URL`。打包脚本仅收集程序、依赖、模型和许可。包内第三方许可位于 `Contents/Resources/Licenses`。
 
+## 双模式架构规划
+
+Crewloom 保留本机主机模式，并已完成云端单服务器 Docker Compose 的第一、二阶段适配器实现（PostgreSQL `TeamBackend` 持久化、Redis `JobQueue` 原子 Lua 租约队列、MinIO S3v4 与阿里云 OSS V4 服务端分片初始化、分片完成与短期预签名、本机 Runtime 基线、合成 benchmark 以及基于 QASPER v0.3 `dev` 切片的公开数据集评测入口）。当前正式桌面入口仍是本机主机模式，真实容器栈联调、真实 OSS 联调、云端 OIDC 认证、主机迁移、公网 TLS、24 小时 soak 和桌面端接入仍在后续阶段。完整边界、迁移策略、OSS/S3 文件分层和团队 Runtime 设计见[云端与本机团队架构](./docs/云端与本机团队架构.md)。公开数据集来源校验、Codex GPT 实测口径与比较规则见[Agent Runtime 基准测试方案](./docs/Agent-Runtime-基准测试方案.md)。Neon 的开发范围和验收条件见[Neon 实施任务书](./docs/Neon-实施任务书.md)。
+
+公开数据集基准（不把受限或大型数据集提交进仓库，自动下载至 `.work/datasets/` 并校验 SHA-256）：
+
+```sh
+# 离线 CI smoke（零网络、固定模拟 Codex CLI）
+.work/runtime/bin/python -m crewloom.public_benchmark --mode smoke --format both --out-dir .work/public-benchmark
+
+# 真实 Codex CLI（固定 GPT 模型）运行 QASPER v0.3 dev 10 题切片（缺少登录或网络时返回 blocked）
+.work/runtime/bin/python -m crewloom.public_benchmark --mode live --format both --out-dir .work/public-benchmark
+```
+
 ## 本轮验证范围
 
-- 52 项自动化回归测试通过。已在一台 Mac 上通过独立进程、浏览器账号和 TLS 验证多人协作、同名 @、权限变化、成果版本和跨群撤回，并覆盖 Computer Use 的只读探测、主人确认、一次性执行、账号隔离和敏感文本审计边界，以及本机 Agent 探测和 DeepSeek Harness CLI 边界。覆盖 390 至 2560 像素的 14 档窗口宽度。
+- 83 项自动化回归测试通过。已在一台 Mac 上通过独立进程、浏览器账号和 TLS 验证多人协作、同名 @、权限变化、成果版本和跨群撤回，并覆盖 Computer Use 的只读探测、主人确认、一次性执行、账号隔离和敏感文本审计边界、本机 Agent 探测和 DeepSeek Harness CLI 边界，以及 PostgreSQL、Redis Lua 租约、S3/OSS 分片初始化与服务端完成、QASPER 公开数据集 benchmark 的阻断与 smoke 回归。覆盖 390 至 2560 像素的 14 档窗口宽度。
 - 使用合成中文音频验证千问实时字幕、本机听写、会中简报、纠错、重转写、回听、断线恢复和报告更新。三段样本在连接建立后从开始送入音频到收到第一段中间文字约 0.43 至 0.47 秒。一次长录音在第 32 秒交由另一账号从原文件续接，最终时长 96.111 秒，群里有一份纪要。另经 Swift 音频转换和 WKWebView 消息桥验证合成输入。设备锁屏期间，麦克风实录、系统目录面板的最终人工确认和两台实体 Mac 之间的协作仍待验证。
 - 使用临时 Git 仓库和本机 PostgreSQL 汇总数据，验证只读统计、业务过滤、资料仓库冲突和重试。实际运行 Codex 修改示例代码、测试、退回续接和再次验收。Antigravity 已实测运行及续接。部分失败、渠道回执和兼容 API 使用受控测试输入。
 - 真实 Gitee、Hologres、飞书和企业微信仍待各自环境联调。Claude Code 账号当前停用，WorkBuddy 尚未登录。Orca 已核对本机命令接口，完整外部项目接力仍待验证。

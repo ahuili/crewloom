@@ -31,6 +31,9 @@ jobs:
       - name: Run regression tests
         run: .work/runtime/bin/python -m unittest discover -s tests -v
 
+      - name: Run public benchmark smoke
+        run: .work/runtime/bin/python -m crewloom.public_benchmark --mode smoke --format both --out-dir .work/public-benchmark-ci
+
       - name: Check Python and Web sources
         run: |
           .work/runtime/bin/ruff check crewloom tests

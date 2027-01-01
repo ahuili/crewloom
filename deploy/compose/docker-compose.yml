@@ -1,0 +1,210 @@
+name: crewloom-cloud
+
+services:
+  reverse-proxy:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${PROXY_BIND_HOST:-127.0.0.1}:${PROXY_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - edge
+      - internal
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    command: ["python", "-m", "crewloom.cloud.api"]
+    restart: unless-stopped
+    expose:
+      - "8000"
+    environment:
+      CREWLOOM_CLOUD_HOST: "0.0.0.0"
+      CREWLOOM_CLOUD_PORT: "8000"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-crewloom}:${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-crewloom}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}@redis:6379/0"
+      OBJECT_STORE_BACKEND: "${OBJECT_STORE_BACKEND:-minio}"
+      MINIO_ENDPOINT: "${MINIO_ENDPOINT:-http://minio:9000}"
+      MINIO_PUBLIC_ENDPOINT: "${MINIO_PUBLIC_ENDPOINT:-}"
+      MINIO_BUCKET: "${MINIO_BUCKET:-crewloom-team-files}"
+      MINIO_REGION: "${MINIO_REGION:-us-east-1}"
+      MINIO_ACCESS_KEY_ID: "${MINIO_ROOT_USER:-CHANGE_ME_MINIO_USER}"
+      MINIO_ACCESS_KEY_SECRET: "${MINIO_ROOT_PASSWORD:-CHANGE_ME_MINIO_PASSWORD}"
+      OSS_ENDPOINT: "${OSS_ENDPOINT:-}"
+      OSS_BUCKET: "${OSS_BUCKET:-crewloom-team-files}"
+      OSS_REGION: "${OSS_REGION:-cn-hangzhou}"
+      OSS_ACCESS_KEY_ID: "${OSS_ACCESS_KEY_ID:-}"
+      OSS_ACCESS_KEY_SECRET: "${OSS_ACCESS_KEY_SECRET:-}"
+      OSS_SECURITY_TOKEN: "${OSS_SECURITY_TOKEN:-}"
+      CREWLOOM_SIGNING_SECRET: "${CREWLOOM_SIGNING_SECRET:-CHANGE_ME_SIGNING_SECRET_MIN_32_CHARS}"
+      CREWLOOM_CLOUD_STORAGE_DIR: "/var/lib/crewloom/objects"
+    volumes:
+      - api_data:/var/lib/crewloom
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - internal
+      - egress
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    command: ["python", "-m", "crewloom.cloud.worker"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-crewloom}:${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-crewloom}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}@redis:6379/0"
+      OBJECT_STORE_BACKEND: "${OBJECT_STORE_BACKEND:-minio}"
+      MINIO_ENDPOINT: "${MINIO_ENDPOINT:-http://minio:9000}"
+      MINIO_PUBLIC_ENDPOINT: "${MINIO_PUBLIC_ENDPOINT:-}"
+      MINIO_BUCKET: "${MINIO_BUCKET:-crewloom-team-files}"
+      MINIO_REGION: "${MINIO_REGION:-us-east-1}"
+      MINIO_ACCESS_KEY_ID: "${MINIO_ROOT_USER:-CHANGE_ME_MINIO_USER}"
+      MINIO_ACCESS_KEY_SECRET: "${MINIO_ROOT_PASSWORD:-CHANGE_ME_MINIO_PASSWORD}"
+      OSS_ENDPOINT: "${OSS_ENDPOINT:-}"
+      OSS_BUCKET: "${OSS_BUCKET:-crewloom-team-files}"
+      OSS_REGION: "${OSS_REGION:-cn-hangzhou}"
+      OSS_ACCESS_KEY_ID: "${OSS_ACCESS_KEY_ID:-}"
+      OSS_ACCESS_KEY_SECRET: "${OSS_ACCESS_KEY_SECRET:-}"
+      OSS_SECURITY_TOKEN: "${OSS_SECURITY_TOKEN:-}"
+      CREWLOOM_SIGNING_SECRET: "${CREWLOOM_SIGNING_SECRET:-CHANGE_ME_SIGNING_SECRET_MIN_32_CHARS}"
+      CREWLOOM_WORKER_HEARTBEAT: "/tmp/crewloom-worker.alive"
+      CREWLOOM_WORKER_POLL_SECONDS: "${CREWLOOM_WORKER_POLL_SECONDS:-2.0}"
+    volumes:
+      - worker_data:/var/lib/crewloom
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "crewloom.cloud.worker", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - internal
+      - egress
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-crewloom}"
+      POSTGRES_USER: "${POSTGRES_USER:-crewloom}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-CHANGE_ME_POSTGRES_PASSWORD}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crewloom} -d ${POSTGRES_DB:-crewloom}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - internal
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-CHANGE_ME_REDIS_PASSWORD}"
+    command:
+      [
+        "sh",
+        "-c",
+        "exec redis-server --appendonly yes --save 60 1 --requirepass \"$$REDIS_PASSWORD\"",
+      ]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - internal
+
+  minio:
+    image: quay.io/minio/minio:RELEASE.2025-02-28T09-55-16Z
+    profiles: ["minio"]
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:-CHANGE_ME_MINIO_USER}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-CHANGE_ME_MINIO_PASSWORD}"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - internal
+
+  oss-preflight:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    profiles: ["oss"]
+    restart: "no"
+    command: ["python", "-m", "crewloom.cloud.worker", "--preflight-oss"]
+    environment:
+      OBJECT_STORE_BACKEND: "oss"
+      OSS_ENDPOINT: "${OSS_ENDPOINT:-}"
+      OSS_BUCKET: "${OSS_BUCKET:-crewloom-team-files}"
+      OSS_REGION: "${OSS_REGION:-cn-hangzhou}"
+      OSS_ACCESS_KEY_ID: "${OSS_ACCESS_KEY_ID:-}"
+      OSS_ACCESS_KEY_SECRET: "${OSS_ACCESS_KEY_SECRET:-}"
+      OSS_SECURITY_TOKEN: "${OSS_SECURITY_TOKEN:-}"
+    networks:
+      - internal
+      - egress
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  api_data:
+  worker_data:
+
+networks:
+  edge:
+    driver: bridge
+  internal:
+    driver: bridge
+    internal: true
+  egress:
+    driver: bridge

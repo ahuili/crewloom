@@ -1,0 +1,12 @@
+# Override for external Alibaba Cloud OSS (or S3-compatible external HTTPS bucket).
+# Usage:
+#   docker compose --env-file .env -f docker-compose.yml -f compose.oss.yml --profile oss up -d
+
+services:
+  api:
+    environment:
+      OBJECT_STORE_BACKEND: "oss"
+
+  worker:
+    environment:
+      OBJECT_STORE_BACKEND: "oss"

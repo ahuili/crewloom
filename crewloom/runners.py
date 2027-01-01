@@ -139,7 +139,13 @@ class Execution:
         self.proc = proc
         if self.cancelled.is_set():
             stop(proc)
-        timer = threading.Timer(timeout, lambda: stop(proc))
+        timed_out = threading.Event()
+
+        def on_timeout():
+            timed_out.set()
+            stop(proc)
+
+        timer = threading.Timer(timeout, on_timeout)
         timer.daemon = True
         timer.start()
         try:
@@ -149,7 +155,7 @@ class Execution:
             else:
                 output, diagnostic = proc.communicate(prompt)
             self.checkpoint()
-            if not timer.is_alive():
+            if timed_out.is_set():
                 raise Problem("本机工具运行超时。已保留工作目录中的改动。", 504)
             if proc.wait() or not output.strip():
                 raise Problem(tool_error(output + " " + diagnostic), 502)
@@ -235,8 +241,10 @@ class Execution:
         if provider == "deepseek":
             args = cmd + ["headless", "--permission-mode", "read-only", "--approval-policy", "never"]
             return self.process(args + ["-"], prompt, folder, 125)[:48000]
+        model = str(config.get("model") or "").strip()
         args = cmd + [
             "exec",
+            *(["--model", model] if model else []),
             "--ephemeral",
             "--skip-git-repo-check",
             "--effort",

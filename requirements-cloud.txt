@@ -1,0 +1,4 @@
+# Optional Stage 2 cloud backend dependencies (not bundled in the macOS desktop app).
+# Install when running Crewloom Cloud API / Worker against real PostgreSQL and Redis.
+psycopg[binary]==3.3.11
+redis==5.2.1

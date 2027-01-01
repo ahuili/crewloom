@@ -226,7 +226,7 @@ class Session:
 
     def local_settings(self, data):
         old = self.settings()
-        provider = pick(data, (*MODEL_AGENTS, "offline", "api"))
+        provider = pick(data, "provider", (*MODEL_AGENTS, "offline", "api"))
         available = tuple(dict.fromkeys(("codex", *self.app.tools)))
         current = old.get("engine") if old.get("engine") in available else next(
             (engine for engine in available if engine in self.app.tools), "codex"
