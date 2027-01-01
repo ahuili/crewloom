@@ -2,11 +2,16 @@ import threading
 import traceback
 from pathlib import Path
 
+from . import runners
 from .base import Problem, check_id, choices, digest, dump, now, pick, require, val
 from .brain import Brain, context, get_room, get_topic
 from .repositories import status, workspace_stamp
-from .runners import Execution, commands
+from .runners import Execution
 from .sources import extract, file_excerpt, safe_file, selected_path
+
+
+def commands():
+    return runners.commands()
 
 
 def selected_message(session, source):
