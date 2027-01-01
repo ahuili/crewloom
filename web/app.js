@@ -101,7 +101,7 @@ function welcome(view = 'register') {
     ${field('login', '登录账号', input('login', '可用中文、英文或邮箱', needSignIn ? known : '', 'required minlength="2" maxlength="80" autocomplete="username"'))}
     ${field('password', '密码', input('password', '至少 8 位', '', 'type="password" required minlength="8" autocomplete="' + (needSignIn ? 'current-password' : 'new-password') + '"'))}
     ${create && runnableAgents.length ? field('engine', '默认开发 Agent', select('engine', runnableAgents.map((agent) => [agent.id, agent.label]), defaultEngine), agentSummary) : ''}
-    ${create && agents.some((agent) => agent.runnable && agent.canAnswer) ? check('auto', '启用本机 Agent 自动整理群资料、生成实报和答疑', true) : ''}
+    ${create && agents.some((agent) => agent.runnable && agent.canAnswer) ? check('auto', '启用所选 Agent 自动整理群资料、生成实报和答疑', false) : ''}
     ${create && !runnableAgents.length ? '<p class="help">暂未检测到可直接运行的本机 Agent。创建后可以在设置里接入兼容接口，或安装本机 Agent。</p>' : ''}
     <div id="signError" role="alert"></div>
     <button type="submit" class="btn primary full">${join ? '加入团队' : login ? '登录' : '创建并进入项目群'}${icon('ArrowRight')}</button>

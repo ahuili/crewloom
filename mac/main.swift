@@ -19,6 +19,7 @@ final class DesktopWindow: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     private var launches = 0
     private let instance = UUID().uuidString
     private let environment = ProcessInfo.processInfo.environment
+    private lazy var appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     private lazy var port: Int = Int(environment["CREWLOOM_PORT"] ?? "") ?? 47861
     private lazy var url = URL(string: "http://127.0.0.1:\(port)/")!
 
@@ -107,9 +108,10 @@ final class DesktopWindow: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
         guard !terminating else { return }
         attempts += 1
         let check = URLRequest(url: url.appendingPathComponent("health"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+        let expectedVersion = appVersion
         URLSession.shared.dataTask(with: check) { [weak self] data, _, _ in
             let response = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let valid = response?["app"] as? String == "Crewloom" && response?["version"] as? String == "0.1.0"
+            let valid = response?["app"] as? String == "Crewloom" && response?["version"] as? String == expectedVersion
             DispatchQueue.main.async {
                 guard let self = self, !self.terminating else { return }
                 if valid && response?["instance"] as? String == self.instance && self.service?.isRunning == true {
