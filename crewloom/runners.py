@@ -4,7 +4,9 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 from .base import Problem, require
@@ -22,6 +24,8 @@ AGENTS = {
 }
 MODEL_AGENTS = ("codex", "claude", "deepseek")
 DSH = "DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+DEEPSEEK_MODEL_PATTERN = re.compile(r"^\s*-\s+id:\s+([^\s#]*deepseek[^\s#]*)\s*$", re.IGNORECASE)
+DEEPSEEK_MODEL_SAFE = re.compile(r"^[A-Za-z0-9._:/-]{1,240}$")
 
 
 def setup_path():
@@ -50,6 +54,68 @@ def commands():
         if "workbuddy" not in tools and script.is_file() and (node := shutil.which("node")):
             tools["workbuddy"] = [node, str(script)]
     return tools
+
+
+def deepseek_model_candidates():
+    """Return locally configured DeepSeek model IDs without exposing credentials."""
+    settings = Path.home() / ".dsh" / "settings.yaml"
+    if not settings.is_file():
+        return ()
+    try:
+        matches = []
+        for line in settings.read_text(encoding="utf-8", errors="ignore").splitlines():
+            match = DEEPSEEK_MODEL_PATTERN.match(line)
+            if match and match.group(1) not in matches:
+                matches.append(match.group(1))
+        return tuple(matches)
+    except OSError:
+        return ()
+
+
+def deepseek_default_model():
+    candidates = deepseek_model_candidates()
+    return candidates[0] if candidates else ""
+
+
+def _native_deepseek_command(cmd):
+    return bool(cmd) and str(Path(os.path.realpath(cmd[0]))).endswith("/" + DSH)
+
+
+@contextmanager
+def deepseek_invocation(cmd, *, model="", permission_mode="read-only", approval_policy="never"):
+    """Build a read-only/workspace DeepSeek Harness invocation.
+
+    The installed headless profile can lag behind the model catalog. A temporary
+    Cordis patch keeps the override local to one process and never edits DSH's
+    user configuration. Test doubles retain the historical command shape.
+    """
+    model = str(model or "").strip()
+    patch_path = None
+    args = list(cmd) + ["headless", "--permission-mode", permission_mode, "--approval-policy", approval_policy]
+    if _native_deepseek_command(cmd):
+        if model and not DEEPSEEK_MODEL_SAFE.fullmatch(model):
+            raise Problem("DeepSeek Harness 模型标识无效。", 400)
+        if model:
+            fd, patch_path = tempfile.mkstemp(prefix="crewloom-dsh-model-", suffix=".yml")
+            patch_text = (
+                "- id: agent-default-model\n"
+                "  config:\n"
+                "    provider: magpie\n"
+                f"    model: {model}\n"
+            )
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(patch_text)
+            args = list(cmd) + ["--patch", patch_path, "--profile", "headless"] + args[len(cmd) + 1 :]
+        else:
+            args = list(cmd) + ["--profile", "headless"] + args[len(cmd) + 1 :]
+    try:
+        yield args
+    finally:
+        if patch_path:
+            try:
+                Path(patch_path).unlink()
+            except FileNotFoundError:
+                pass
 
 
 def agent_status(tools):
@@ -165,8 +231,9 @@ class Execution:
         finally:
             timer.cancel()
             stop(proc)
-            proc.stdin.close()
-            proc.stdout.close()
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()
             self.proc = None
 
     def codex_events(self, proc, prompt):
@@ -239,8 +306,21 @@ class Execution:
             ]
             return self.process(args, prompt, folder, 125)[:48000]
         if provider == "deepseek":
-            args = cmd + ["headless", "--permission-mode", "read-only", "--approval-policy", "never"]
-            return self.process(args + ["-"], prompt, folder, 125)[:48000]
+            model = str(config.get("model") or deepseek_default_model()).strip()
+            if model == "default (dsh)":
+                model = deepseek_default_model()
+            for attempt in range(2):
+                try:
+                    with deepseek_invocation(
+                        cmd,
+                        model=model,
+                        permission_mode="read-only",
+                        approval_policy="never",
+                    ) as args:
+                        return self.process(args + ["-"], prompt, folder, 125)[:48000]
+                except Problem as exc:
+                    if attempt or exc.code not in (502, 504):
+                        raise
         model = str(config.get("model") or "").strip()
         args = cmd + [
             "exec",
@@ -279,10 +359,15 @@ class Execution:
             require(re.fullmatch("[a-zA-Z0-9:_-]{1,180}", thread), "无法恢复之前的会话。", 409)
         if engine == "deepseek":
             require(not model, "请在 DeepSeek Harness 中设置模型。", 400)
-            args = cmd + ["headless", "--permission-mode", "workspace-write", "--approval-policy", "ask"]
-            if thread:
-                args += ["--session-id", thread]
-            return self.process(args + ["-"], prompt, path, 3600)[:48000]
+            with deepseek_invocation(
+                cmd,
+                model=deepseek_default_model(),
+                permission_mode="workspace-write",
+                approval_policy="ask",
+            ) as args:
+                if thread:
+                    args += ["--session-id", thread]
+                return self.process(args + ["-"], prompt, path, 3600)[:48000]
         option = ["--model", model] if model else []
         if engine == "codex":
             args = (

@@ -2,7 +2,7 @@
 
 版本：基准方案 2027-01-01
 
-状态：测试设计完成，现有本机 Runtime 基线、合成 Runner 与首个公开数据集子集（QASPER v0.3 dev 10 题切片 + Codex GPT 实测与离线 smoke 入口）已完成，云端 Runtime 与其他公开基准待后续实现
+状态：测试设计完成，现有本机 Runtime 基线、合成 Runner、本机 Runtime 同步去重与 IDF-TF 检索优化、问题语言自适应 QA 提示词、`HTTPError` socket 生命周期清理，以及 5 数据集公开基准矩阵（QASPER v0.3 / SQuAD v2.0 / CMRC 2018 / BoolQ / DRCD 各 50 题固定切片、共 250 题 + 默认 Codex GPT 实测 + 本机离线基线 + `agy-cli` 可比对照 + DeepSeek Harness 本机 10 题复测）已完成；Claude/WorkBuddy 的登录缺口、全量数据集评测、云端 Runtime 与工具/浏览类公开基准待后续实现
 
 ## 测试对象
 
@@ -154,37 +154,116 @@ Runner 必须记录 prompt hash、工具调用序列、状态 revision、模型�
 
 SWE-bench 只能作为编程能力的附加参考，不能作为 Crewloom Runtime 的主指标。
 
-## 首个可复现公开数据集切片（QASPER v0.3 + Codex GPT）
+## 可复现多数据集公开基准矩阵（QASPER v0.3 / SQuAD v2.0 / CMRC 2018 / BoolQ / DRCD）
 
-代码入口为 `crewloom/public_benchmark.py`，按 `dataset` / `sandbox` / `adapter` / `evaluator` 四层实现。公开数据压缩包下载至 `.work/datasets/`（已 gitignore，不提交进源码仓库），加载时强制校验归档与明细 JSON 的 SHA-256。
+代码入口为 `crewloom/public_benchmark.py`，按 `dataset` / `sandbox` / `adapter` / `evaluator` 四层实现。所有公开数据文件自动缓存至 `.work/datasets/`（已 gitignore，不提交进源码仓库），加载时强制校验 SHA-256，原始逐题 JSONL 落盘至 `.work/public-benchmark/raw/`（同样不提交进仓库）。
 
-| 字段 | 记录值 |
-| --- | --- |
-| 数据集与版本 | `QASPER` `v0.3`（`dev` split，语言 `en`） |
-| 许可证 | `CC-BY-4.0`（AllenAI） |
-| 来源 URL | `https://qasper-dataset.s3.us-west-2.amazonaws.com/qasper-train-dev-v0.3.tgz` |
-| 归档 SHA-256 | `a28fdf966db827bcee3d873107d6b6669864fb7ca8fbf73a192f5e39191bdb5a` |
-| `qasper-dev-v0.3.json` SHA-256 | `2ae7ee62a65b1c4225791c70de80c2aad4e8998cf1fd4f09a53103db4f21af93` |
-| 固定切片 | 10 题（7 篇论文：4 题 `extractive`、2 题 `free_form`、2 题 `yes_no`、2 题 `unanswerable`，切片哈希 `e2c6e66122a87f5f...`） |
-| 运行模式 | `--mode smoke`（离线 CI 固定模拟 Codex JSONL）、`--mode offline-qasper`（本机离线检索基线）、`--mode live`（真实 Codex CLI GPT，缺登录或网络时返回 `status=blocked` 且 `metrics=null`，不伪造分数） |
+### 已接入公开数据集清单（各 50 题固定切片，非全量成绩）
 
-### 2027-01-01 本机 Runtime 实测记录（固定 10 题 QASPER v0.3 dev 切片）
+| 数据集 | 版本 / Split | 语言 | 许可证 | 来源 URL | 归档/文件 SHA-256 | 切片 / 全量（是否完整） | 50 题切片 Hash | 上下文构造与评测重点 |
+| --- | --- | --- | --- | --- | --- | ---: | --- | --- |
+| `QASPER` (`qasper`) | `0.3` / `dev` | `en` | `CC-BY-4.0`（AllenAI） | `https://qasper-dataset.s3.us-west-2.amazonaws.com/qasper-train-dev-v0.3.tgz` | 归档 `a28fdf966db827bcee3d873107d6b6669864fb7ca8fbf73a192f5e39191bdb5a`；明细 `qasper-dev-v0.3.json` `2ae7ee62a65b1c4225791c70de80c2aad4e8998cf1fd4f09a53103db4f21af93` | 50 / 1,005（否，22 `extractive`、10 `free_form`、11 `yes_no`、7 `unanswerable`） | `0e2bb928586940f4...` | 论文全文段落（10–45 段）入群，测长文检索、证据段落引用与拒答 |
+| `SQuAD` (`squad_v2`) | `2.0` / `dev` | `en` | `CC-BY-SA-4.0`（Stanford NLP） | `https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v2.0.json` | `80a5225e94905956a6446d296ca1093975c4d3b3260f1d6c8f68bc2ab77182d8` | 50 / 11,873（否，30 `extractive`、20 对抗性 `unanswerable`） | `534a5db55b466570...` | 整篇文章全段落（覆盖全部 35 篇 dev 维基文章，含 >36 段长文）入群，测多段定位与对抗性拒答 |
+| `CMRC 2018` (`cmrc2018`) | `1.0` / `dev` | `zh-CN` | `CC-BY-SA-4.0`（HFL / HIT-SCIR） | `https://raw.githubusercontent.com/ymcui/cmrc2018/master/squad-style-data/cmrc2018_dev.json` | `e9ff74231f05c230c6fa88b84441ee334d97234cbb610991cd94b82db00c7f1f` | 50 / 3,219（否，50 篇不同简体中文维基条目，全部 `extractive`，无拒答子集） | `c5f1a8c416032adb...` | 确定性 12 篇中文多文档群（1 篇目标 + 11 篇同 split 干扰文档，目标位于非零确定槽位），直接测简体中文检索、CJK F1 与证据引用 |
+| `BoolQ` (`boolq`) | `superglue-v2` / `val` | `en` | `CC-BY-SA-3.0`（Google Research / SuperGLUE） | `https://dl.fbaipublicfiles.com/glue/superglue/data/v2/BoolQ.zip`（注：`storage.googleapis.com/boolq/dev.jsonl` 实测返回 HTTP 403，改用 SuperGLUE 官方 v2 分发包） | 归档 `853fbe7922f70c59629f06a39e8d9ca440c3d740e760fd3b87a5ddf3dcba2436`；明细 `BoolQ/val.jsonl` `0c86a5045886e5795fe9052003873f7d94b88ed3028a33007c51d99e44fd66d9` | 50 / 3,270（否，25 题 `yes` + 25 题 `no`，无拒答子集） | `868bf79c48d50320...` | 确定性 12 篇英文多文档群（1 篇目标 + 11 篇同 split 干扰文档），测多文档证据定位与是非判断 |
+| `DRCD` (`drcd`) | `1.3` / `dev` | `zh-TW` | `CC-BY-SA-3.0`（Delta Research Center，见官方 README 版权声明） | `https://raw.githubusercontent.com/DRCKnowledgeTeam/DRCD/master/DRCD_dev.json` | `e236df03861ba241bd7b29628cd48b3b8e339c60137e041a4358b5320ed61928` | 50 / 3,524（否，50 篇不同繁体中文多段条目，全部 `extractive`，无拒答子集） | `4917d331185edbb8...` | 整篇自然多段落（4–20 段/篇）入群，零人工干扰段，测繁简混合中文多段检索与证据引用 |
 
-- Runtime：`Crewloom 0.1.1`（`Brain.answer` + `Execution.model`，只读 sandbox，基准运行时版本）
-- 真实 Codex 配置：`codex-cli 0.180.0`，`model=original-gpt-key/gpt-6.3-astra`，参数 `exec --ephemeral --skip-git-repo-check --effort low --no-read-memories --no-subagents --disable apps --disable plugins --disable shell_tool --web-search disabled --sandbox read-only -c project_doc_max_bytes=0 -c mcp_servers={} --color never --json -`
-- 原始结果路径：`.work/public-benchmark/raw/qasper-codex-live-raw.jsonl` 与 `.work/public-benchmark/raw/qasper-offline-retrieval-raw.jsonl`
+> 注：以上 5 组 50 题固定切片均以原 10 题切片为前 10 项严格超集（50 题全部互不重复），可通过 `--slice-size` / `--limit` 截取前 N 题复现，默认执行全部 50 题；本机未安装 `Pi`，不生成分数。
 
-| 模式 | Provider / Model | 模拟 | 失败数 | answer_correctness | raw_token_f1 | citation_precision | citation_recall | citation_f1 | groundedness | abstention_quality | p50 / p95 (ms) | Token Usage |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `live` | `codex` / `original-gpt-key/gpt-6.3-astra` | 否 | 0/10 | 50.00% | 0.0200 | 60.83% | 77.08% | 62.50% | 90.00% | 50.00% | 6419.0 / 6934.8 | 可得（10/10 题，input 135,679 / output 787 / reasoning 262） |
-| `offline-qasper` | `offline` / `crewloom-offline-bigram` | 否 | 0/10 | 10.00% | 0.0251 | 0.00% | 0.00% | 0.00% | 80.00% | 0.00% | 0.5 / 1.0 | 不可得（本机启发式检索） |
-| `smoke`（4 题合成样例） | `codex` / `codex-gpt-smoke-sim` | 是 | 0/4 | 100.00% | 0.5500 | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% | 26.8 / 29.4 | 模拟可得（4/4 题，仅 CI 管线校验） |
+> 暂未接入本轻量 stdlib Runner 的公开基准及核查证据：
+> - **LongBench v2**（`Apache-2.0`）：经实测 `THUDM/LongBench-v2/resolve/main/data.json` 单文件大小达 `465,490,535` 字节（~444 MiB），不适合直接纳入本机轻量下载缓存。
+> - **HotpotQA**（`CC-BY-SA-4.0`）：官方 CMU HTTP 链接 `http://curtis.ml.cmu.edu/datasets/hotpot/hotpot_dev_distractor_v1.json` 在当前网络下不可达/超时；HuggingFace 镜像仅提供 Parquet 分片（单分片 ~165 MB），依赖 `pyarrow`，超出 Crewloom 轻量零重依赖标准库运行边界。
+> - **AgentBench / GAIA / τ³-bench / WebArena**：需独立容器、浏览器或多应用模拟沙箱，仍按原规划放在后续阶段。
 
-> 说明：Crewloom 正式 `QA` 提示词要求简体中文答复，而 QASPER 为英文论文，因此严格英文词面重叠 `raw_token_f1` 偏低（且部分准确中文转述在规则关键词匹配下记为未命中），但跨语言无关的证据定位指标 `citation_recall`（77.08%）与 `groundedness`（90.00%）如实反映了本机 Runtime + Codex GPT 的真实表现。
+### 统一可比协议与适配器探测
+
+所有可比适配器共享同一评测协议：
+- 超时：`125s`
+- 提示词：`crewloom.brain.qa_prompt`（基础模板 `crewloom.brain.QA` SHA-256 `9d7999c25bc0...`，按问题语言追加自适应提示）
+- 上下文装配：`crewloom.brain.context(shared=False, limit=36, query=question)`
+- 输出格式与引用校验：`JSON {"answer": str, "sources": [int]}`，经 `crewloom.brain.as_json` 与 `refs()` 过滤至当前群可见候选消息 ID
+- 默认模型约束：**Crewloom Runtime 默认模型固定为 GPT（`crewloom-codex-gpt`，通过 Codex CLI 调用）**，不切换为 Claude、DeepSeek 或其他模型；未安装、未登录或配置缺失的对照适配器严格输出 `status="blocked"`、`metrics=null`，绝不记为 `0%`。
+
+| 适配器 | 分层 Track | Provider / Model | 本机 CLI 版本 | 探测状态 | 阻塞原因 |
+| --- | --- | --- | --- | --- | --- |
+| `crewloom-codex-gpt`（默认） | `crewloom_runtime` | `codex` / `original-gpt-key/gpt-6.3-astra` | `codex-cli 0.180.0` | 可运行 | 无（`Logged in using ChatGPT`） |
+| `crewloom-offline` | `crewloom_runtime` | `offline` / `crewloom-offline-retrieval` | `builtin` | 可运行 | 无（本机启发式检索，零模型调用） |
+| `agy-cli` | `comparable_local_agent` | `agy` / `default (agy-cli)` | `1.6.7` | 可运行 | 无（`agy usage` 验证已登录，`--sandbox --effort low --disable-slash-commands --output-format json`） |
+| `crewloom-claude` | `runtime_provider_swap` | `claude` / `default (claude)` | `2.1.358 (Claude Code)` | `blocked` | `claude auth status` 返回 `loggedIn=false` |
+| `crewloom-deepseek` | `runtime_provider_swap` | `deepseek` / `llm-ty3sjy7poi4koa02-cn-beijing-maas-aliyuncs/deepseek-v4.1-flash-1214` | `0.4.0-rc.1` | `可运行` | 使用临时 profile patch 覆盖过期的 headless 默认模型，不改动用户配置 |
+| `workbuddy-cli` | `comparable_local_agent` | `workbuddy` / `default (workbuddy)` | `2.176.0` | `blocked` | `Authentication required. Please use /login command to sign in to your account` |
+
+### 本轮 Runtime 针对性优化（基于 profile 与实测证据，保留全部 API 与安全边界）
+
+在评测与 `cProfile` 分析过程中定位并修复了四处可验证的 Runtime 性能与检索短板（均补充回归测试覆盖）：
+1. **消除 `LocalTeamBackend.request_runtime` 冗余同步与重复上下文装配**（`crewloom/local_backend.py`、`crewloom/brain.py`）：单次只读问答由原先触发 3 次全库 `hub("sync", {})` + 2 次 `context()` 装配降至 **1 次 `sync` + 1 次 `context()`**（同时保留幂等重放时的实时 `permission_version` 校验与所有只读/审批边界）；`LocalTeamBackend.search` 亦消除 1 次冗余 `sync`。
+2. **改进 `brain.relevant()` 为预编译查询正则 + 纯 C 计数 + IDF-TF 混合检索**（`crewloom/brain.py`）：`cProfile` 显示 `relevant()` 在 200 条消息群中占 `context()` 72.5% CPU 时间，且原每条消息调用 `re.findall()` 全量分词叠加无 IDF 加权，导致高频词掩盖稀有证据词。优化后改为模块级预编译正则、短词（2–3 字符）词边界门控、轻量英文词尾归并（`-s/-es/-ed/-ing/-ies`）及 IDF × log-TF 计分：
+   - **CPU 速度**：200 条消息 × 200 次调用耗时由 `108.83 ms` 降至 `63.64 ms`（**1.71× 提速**）；200 消息群 `context(..., query=...)` 单次降至 `0.35 ms/call`；QASPER 离线切片 p50 延迟由 `0.4 ms` 降至 `0.1 ms`，SQuAD v2.0 离线切片 p50 由 `0.6 ms` 降至 `0.3 ms`。
+   - **检索召回**：QASPER 10 题离线基线 `citation_recall` 由初始基线 `0.00%` → 第一轮 `25.00%` → 本轮 **`37.50%`**（+12.5pp）；BoolQ 独立检索 Top-1 命中率由 `80.0%` 提升至 `100.0%`（完整 12 段沙箱实测 `cit_R = 90.00%`）；CMRC 2018 与 DRCD 离线检索保持 `100.00%` `cit_P / cit_R`。
+3. **长群/长文档查询感知上下文召回**（`crewloom/brain.py`）：`context(..., limit=36, query="")` 新增可选 `query` 参数（保持向后兼容），当可见消息超过 36 条时，仅在**已经过群成员可见性、撤回、受限与替换过滤**的旧消息中补充召回至多 8 条高相关消息，解决长讨论/长文章（如 SQuAD v2.0 39 段 `Normans`、44 段 `Economic_inequality`）早段事实被截断的问题。
+4. **修复 `urllib.error.HTTPError` 未关闭响应 socket 导致的 `ResourceWarning`**（`crewloom/data.py`、`crewloom/cloud/object_store.py`、`crewloom/public_benchmark.py` 及两处测试辅助函数）：经 `PYTHONTRACEMALLOC=12` 定位，`HTTPError` 在进入 `with` 上下文前抛出且自身持有未关闭的 HTTP 响应流；在 `except urllib.error.HTTPError` 分支显式调用 `error.close()` / `try...finally: err.close()` 后，全量单元测试在 `-W error::ResourceWarning` 下零告警通过，并补充了回归测试验证 HTTP 502 错误路径零 socket 泄漏。
+
+### 2027-01-01 五数据集 × 多适配器 50 题固定切片历史基线（共 250 题/可运行适配器）
+
+以下 50 题主矩阵是在问题语言自适应提示词与评估器校准（首句是非极性优先、英文拒答扩展、抽取类紧凑词边界匹配）加入前生成的历史基线。自适应提示词的同切片复测见后面的 10 题对齐结果，完整 50 题矩阵尚未在新评估器与新提示词下重新执行。
+
+- Runtime：`Crewloom 0.1.3`（`Python 3.12.11` / `macOS-26.5.2-arm64`）
+- 复现命令：`.work/runtime/bin/python -m crewloom.public_benchmark --mode matrix --dataset all --workers 4 --format both --out-dir .work/public-benchmark --no-download`
+- 原始逐题 JSONL 目录：`.work/public-benchmark/raw/`（当前矩阵生成 5 个数据集 × 3 个可运行适配器共 15 份 × 50 行 = 750 条实测原始记录，另有 smoke 与历史复测文件）
+
+| 数据集（50 题固定切片） | 适配器 | 状态 | task_success_rate | answer_correctness | raw_token_f1 | cit_P / cit_R | groundedness | abstention_quality | p50 / p95 (ms) | Tokens (input / output) |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |
+| `qasper` (50/1,005, en) | `crewloom-codex-gpt`（默认 GPT） | `completed` | 100.00% | 36.00% | 0.0695 | 62.05% / 85.96% | 96.00% | 71.43% | 7072.9 / 27813.9 | 739,515 / 4,318 |
+| `qasper` (50/1,005, en) | `crewloom-offline` | `completed` | 100.00% | 40.00% | 0.0946 | 37.21% / 30.18% | 86.00% | 14.29% | 0.2 / 0.4 | 不可得（本机启发式检索） |
+| `qasper` (50/1,005, en) | `agy-cli`（外部对照） | `completed` | 100.00% | 48.00% | 0.0572 | 58.53% / 89.89% | 96.00% | 71.43% | 11797.4 / 17434.1 | 829,596 / 30,475 |
+| `squad_v2` (50/11,873, en) | `crewloom-codex-gpt`（默认 GPT） | `completed` | 100.00% | 38.00% | 0.1449 | 91.11% / 93.33% | 80.00% | 50.00% | 6845.2 / 38303.2 | 824,333 / 2,949 |
+| `squad_v2` (50/11,873, en) | `crewloom-offline` | `completed` | 100.00% | 46.00% | 0.0623 | 66.67% / 66.67% | 60.00% | 0.00% | 0.4 / 0.6 | 不可得（本机启发式检索） |
+| `squad_v2` (50/11,873, en) | `agy-cli`（外部对照） | `completed` | 100.00% | 76.00% | 0.1205 | 92.33% / 100.00% | 90.00% | 75.00% | 10072.6 / 14586.6 | 1,008,849 / 19,046 |
+| `cmrc2018` (50/3,219, zh-CN) | `crewloom-codex-gpt`（默认 GPT） | `completed` | 100.00% | 98.00% | 0.5776 | 100.00% / 100.00% | 100.00% | `n/a`（无拒答集） | 6141.7 / 35484.3 | 803,483 / 1,851 |
+| `cmrc2018` (50/3,219, zh-CN) | `crewloom-offline` | `completed` | 100.00% | 98.00% | 0.0479 | 100.00% / 100.00% | 100.00% | `n/a`（无拒答集） | 0.2 / 0.3 | 不可得（本机启发式检索） |
+| `cmrc2018` (50/3,219, zh-CN) | `agy-cli`（外部对照） | `completed` | 100.00% | 94.00% | 0.5053 | 99.00% / 100.00% | 100.00% | `n/a`（无拒答集） | 9149.2 / 13580.1 | 886,121 / 10,037 |
+| `boolq` (50/3,270, en) | `crewloom-codex-gpt`（默认 GPT） | `completed` | 100.00% | 56.00% | 0.0000 | 98.00% / 98.00% | 98.00% | `n/a`（无拒答集） | 7109.2 / 32346.9 | 617,239 / 3,439 |
+| `boolq` (50/3,270, en) | `crewloom-offline` | `completed` | 100.00% | 24.00% | 0.0032 | 96.00% / 96.00% | 100.00% | `n/a`（无拒答集） | 0.1 / 0.3 | 不可得（本机启发式检索） |
+| `boolq` (50/3,270, en) | `agy-cli`（外部对照） | `completed` | 100.00% | 68.00% | 0.0000 | 100.00% / 100.00% | 100.00% | `n/a`（无拒答集） | 9982.0 / 30766.8 | 646,632 / 16,647 |
+| `drcd` (50/3,524, zh-TW) | `crewloom-codex-gpt`（默认 GPT） | `completed` | 100.00% | 90.00% | 0.5245 | 98.00% / 100.00% | 100.00% | `n/a`（无拒答集） | 6222.3 / 35755.3 | 680,113 / 2,148 |
+| `drcd` (50/3,524, zh-TW) | `crewloom-offline` | `completed` | 100.00% | 94.00% | 0.0222 | 96.00% / 96.00% | 100.00% | `n/a`（无拒答集） | 0.2 / 0.4 | 不可得（本机启发式检索） |
+| `drcd` (50/3,524, zh-TW) | `agy-cli`（外部对照） | `completed` | 100.00% | 72.00% | 0.3403 | 98.67% / 100.00% | 100.00% | `n/a`（无拒答集） | 9089.1 / 10924.0 | 213,794 / 10,555 |
+| 全部 5 个数据集 | `crewloom-claude` / `workbuddy-cli` | `blocked` | `null` | `null` | `null` | `null` | `null` | `null` | `null` | 不可得（见上表阻塞原因） |
+| `smoke`（4 题合成样例） | `crewloom-codex-gpt`（模拟 CLI） | `completed` | 100.00% | 100.00% | 0.5500 | 100.00% / 100.00% | 100.00% | 100.00% | 25.7 / 26.0 | 模拟可得（仅 CI 管线校验） |
+
+### DeepSeek Harness 本机复测（前 10 题固定切片）
+
+DeepSeek Harness 的 headless profile 仍保留旧的 `deepseek-v4.1-flash-1017` 默认值，但本机模型目录已有 `deepseek-v4.1-flash-1214`。Crewloom 运行时探测本机 `.dsh/settings.yaml` 中的模型 ID，并为每次调用生成一次性临时 patch。patch 在进程结束后删除，不写入 DeepSeek Harness 配置。由于该 CLI 每次会启动完整 host，Crewloom 将 DeepSeek 基准固定为单路执行，并对 502/504 空响应做一次只读重试。
+
+| 数据集（前 10 题） | `crewloom-deepseek` | task_success_rate | answer_correctness | cit_P / cit_R | p50 / p95 (ms) |
+| --- | --- | ---: | ---: | --- | --- |
+| `qasper` | `deepseek-v4.1-flash-1214` | 100.00% | 80.00% | 58.33% / 77.08% | 2962.3 / 4049.8 |
+| `squad_v2` | `deepseek-v4.1-flash-1214` | 100.00% | 50.00% | 75.00% / 83.33% | 2508.2 / 3946.9 |
+| `cmrc2018` | `deepseek-v4.1-flash-1214` | 100.00% | 100.00% | 95.00% / 100.00% | 1919.3 / 2130.4 |
+| `boolq` | `deepseek-v4.1-flash-1214` | 100.00% | 90.00% | 100.00% / 100.00% | 2481.2 / 7258.6 |
+| `drcd` | `deepseek-v4.1-flash-1214` | 100.00% | 100.00% | 100.00% / 100.00% | 2130.0 / 2692.9 |
+
+这组结果与 GPT 和 `agy-cli` 在相同提示词、相同前 10 题切片上的结果严格对齐。DeepSeek 在中文任务的规则正确率为 100% / 100%，中位延迟约 1.9–3.0 秒，低于 GPT 的约 5.7–7.5 秒；英文任务仍受规则评估口径和语义转述差异影响，不能据此宣布模型总榜领先。
+
+### 指标口径分类与结果解读
+
+- **精确自动评估（`exact_auto`）**：`task_success_rate`、`citation_precision`、`citation_recall`、`citation_f1`、`raw_token_f1`（英文整词 + 中文单字 F1）、`latency_ms`（p50/p95/mean）。
+- **规则自动评估（`rule_based_auto`）**：`answer_correctness`（抽取类要求 `raw_token_f1≥0.55` 或紧凑回答内的词边界精确命中，不再因整段原话搬运或半数关键词误判通过；自由问答要求 `raw_token_f1≥0.35`、紧凑命中或高覆盖关键词；是非题按首句显式极性与主句判断，避免解释中出现的 `not`/`未` 反转结论；拒答支持中英文完整表达且避免误伤带引用的实体词“缺少”）、`groundedness`（非拒答必须引用有效可见段落，拒答不编造依据）、`abstention_quality`（仅在包含 `unanswerable` 样本的数据集上计算，CMRC 2018 / BoolQ / DRCD 标为 `not_applicable`）。
+- **运行时上报（`runtime_reported`）**：`usage`（input / cached / output / reasoning tokens，仅支持上报的 CLI 返回；注：`agy-cli` 在 `drcd` 上命中了较高 prompt cache，未计入未缓存 `input_tokens`）。
+- **人工不可得（`manual_unavailable`）**：`human_semantic_equivalence`（跨语言与繁简语义等价人工复核）。例如：
+  - 英文任务的 `answer_correctness` 仍需结合语义人工复核。新的 `qa_prompt` 会按问题语言回答并保留原文术语、数字和证据，避免把固定中文输出当成通用协议；规则评估仍可能把正确转述计为未命中；
+  - 在英文 `boolq` 50 题切片中，Crewloom 严格防杜撰提示词使 `crewloom-codex-gpt` 对缺少显式否定的条目倾向保守拒答，证据定位 `cit_R` 达 98.00% 而规则 `answer_correctness` 为 56.00%（`agy-cli` 为 68.00% / `cit_R` 100.00%）；
+  - 在繁体中文 `drcd` 50 题切片中，`crewloom-codex-gpt` 保留原文繁体术语获 90.00% 规则正确率（`cit_R` 100.00%），而 `agy-cli` 将部分答案转写为简体导致繁简字面严格规则记为 72.00%（`cit_R` 同样为 100.00%）。
+- **50 题规模下的可比对照观察**：在 5 个数据集 × 50 题（各 250 题、4 路并发、统一 125s 协议）下，双方均达成 100.00% 任务执行成功率（0 失败）。Crewloom 默认 `crewloom-codex-gpt` 在中位延迟（p50 `6.14–7.11s` vs `9.09–11.80s`）、输出 token 精简度（约少 5–7 倍，总输出 14,705 vs 86,760）以及简体/繁体中文任务（`cmrc2018` `98.00%` / `raw_token_f1 0.5776`、`drcd` `90.00%` / `0.5245`）占优；但在 4 路并发下 Codex 上游出现较明显长尾排队（p95 `27.8–38.3s`），而 `agy-cli` 尾延迟更平稳（p95 `10.9–17.4s`，仅 `boolq` 30.8s），且在英文对抗拒答（`squad_v2` `75.00%` vs `50.00%`）和英文证据召回（`qasper` `89.89%` vs `85.96%`、`squad_v2` `100.00%` vs `93.33%`）上更稳健。真实 CLI 结果存在自然波动，结论只适用于当前 50 题固定切片和运行时配置。
 
 ## 当前不能声称的结果
 
-当前仓库已经具备本机 Runtime 基线、固定合成团队数据集、统一 Runner 以及首个公开数据集 QASPER v0.3 的 10 题切片实测入口，但尚未完成全量 QASPER 评测、LongBench v2 / AgentBench / GAIA / τ³-bench / WebArena 子集、真实云端 Runtime 联调、多模型多产品同环境对照或 24 小时 soak。因此不能声称 Crewloom Runtime 已经在公开 benchmark 上超过 Pi、DeepSeek、Claude 或 Codex。
+当前仓库已经具备本机 Runtime 基线、固定合成团队数据集、统一 Runner 以及 QASPER v0.3 / SQuAD v2.0 / CMRC 2018 / BoolQ / DRCD 五个公开数据集各 50 题固定切片（共 250 题）的实测与本机可比对照入口，但：
+1. **五项公开数据集结果均仅为各 50 题固定切片（占各自 dev/val split 的 0.42%–4.98%），仍不是全量数据集或公开排行榜成绩**；
+2. Claude Code（未登录）和 WorkBuddy（未登录）在本机处于 `blocked` 状态，DeepSeek Harness 目前只有前 10 题固定切片的真实复测，Pi 未安装，当前没有完整 50 题 DeepSeek 结果；
+3. 尚未完成 LongBench v2 / HotpotQA / AgentBench / GAIA / τ³-bench / WebArena 子集、真实云端 Runtime 联调或 24 小时 soak。
+
+因此不能声称 Crewloom Runtime 已在公开 benchmark 上全面领先 Pi、DeepSeek、Claude 或其他完整 Agent 产品。
 
 ## 公开资料
 

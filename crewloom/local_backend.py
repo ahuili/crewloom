@@ -71,7 +71,13 @@ class LocalBrainRuntimeProvider:
             "label": self.label or f"crewloom-local:{provider}",
         }
 
-    def answer(self, ctx: RuntimeContext) -> RuntimeAnswer:
+    def answer(
+        self,
+        ctx: RuntimeContext,
+        *,
+        state: dict[str, Any] | None = None,
+        prepared: tuple[dict[str, Any], list[str]] | None = None,
+    ) -> RuntimeAnswer:
         started = time.perf_counter()
         settings = self.session.settings()
         provider = settings.get("provider", "offline")
@@ -101,7 +107,7 @@ class LocalBrainRuntimeProvider:
                 prompt_hash=prompt_hash,
             )
 
-        state = self.session.state()
+        snapshot = state if state is not None else self.session.state()
         synthetic_post = {
             "id": "runtime_probe_" + uid(),
             "room": ctx.room_id,
@@ -110,7 +116,7 @@ class LocalBrainRuntimeProvider:
             "reply": ctx.metadata.get("reply_post_id", ""),
         }
         brain = Brain(self.session, self.execution)
-        raw = brain.answer(state, synthetic_post, authorized=ctx.authorized_text)
+        raw = brain.answer(snapshot, synthetic_post, authorized=ctx.authorized_text, prepared=prepared)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if raw.get("pending"):
             return RuntimeAnswer(
@@ -167,9 +173,9 @@ class LocalTeamBackend:
         self._files: dict[str, FileRecord] = {}
         self._permission_versions: dict[tuple[str, str], int] = {}
 
-    def permission_version(self, team_id: str, room_id: str) -> int:
-        state = self.session.state()
-        room = next((r for r in state["rooms"] if r["id"] == room_id and r["team"] == team_id), None)
+    def permission_version(self, team_id: str, room_id: str, *, state: dict[str, Any] | None = None) -> int:
+        snapshot = state if state is not None else self.session.state()
+        room = next((r for r in snapshot["rooms"] if r["id"] == room_id and r["team"] == team_id), None)
         require(room is not None, "当前账号不在该项目群或团队。", 403)
         fingerprint = digest(dump({"members": sorted(room["members"]), "since": room.get("since", {})}))
         key = (team_id, room_id)
@@ -316,7 +322,7 @@ class LocalTeamBackend:
         params: dict[str, Any] = {"query": query.text}
         if query.room_id:
             params["room"] = query.room_id
-            pv = self.permission_version(query.team_id, query.room_id)
+            pv = self.permission_version(query.team_id, query.room_id, state=state)
         else:
             params["team"] = query.team_id
             pv = 1
@@ -332,7 +338,8 @@ class LocalTeamBackend:
 
     def request_runtime(self, request: RuntimeRequest) -> RuntimeReceipt:
         require(bool(request.idempotency_key and len(request.idempotency_key) >= 12), "Runtime 幂等键无效。", 400)
-        pv = self.permission_version(request.team_id, request.room_id)
+        state = self.session.state()
+        pv = self.permission_version(request.team_id, request.room_id, state=state)
         fp = digest(
             dump(
                 {
@@ -341,6 +348,7 @@ class LocalTeamBackend:
                     "topic": request.topic_id,
                     "question": request.question,
                     "read_only": request.read_only,
+                    "reply_post_id": request.reply_post_id,
                 }
             )
         )
@@ -352,20 +360,29 @@ class LocalTeamBackend:
                 require(prior_fp == fp, "请勿复用同一幂等键发送不同的 Runtime 请求。", 409)
                 return RuntimeReceipt(**{**prior_receipt.__dict__, "replayed": True})
 
-        state = self.session.state()
-        value, _ = context(state, request.room_id, request.topic_id, shared=False, source=request.reply_post_id)
+        value, index = context(
+            state,
+            request.room_id,
+            request.topic_id,
+            shared=False,
+            source=request.reply_post_id,
+            query=request.question,
+        )
         ctx = RuntimeContext(
             team_id=request.team_id,
             room_id=request.room_id,
             topic_id=request.topic_id,
             actor_id=request.actor_id or self.session.me,
             question=request.question,
-            messages=value["messages"],
+            messages=list(value["messages"]),
             permission_version=pv,
             read_only=request.read_only,
             metadata={"reply_post_id": request.reply_post_id},
         )
-        result = self.runtime_provider.answer(ctx)
+        if isinstance(self.runtime_provider, LocalBrainRuntimeProvider):
+            result = self.runtime_provider.answer(ctx, state=state, prepared=(value, index))
+        else:
+            result = self.runtime_provider.answer(ctx)
         receipt = RuntimeReceipt(
             request_id="rt_" + uid(),
             idempotency_key=request.idempotency_key,

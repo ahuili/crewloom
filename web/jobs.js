@@ -268,8 +268,14 @@ async function prepare(
     ${recent.map((s) => act('listButton', '复用 ' + s.repo + ' · ' + room(s.room).name, s.path, 'attachExisting', s.id, 'FolderOpen')).join('')}
   </div>`
     : '';
+  const draftProvider =
+    x.state.ai.provider === 'offline'
+      ? '本地摘录'
+      : x.state.ai.provider === 'api'
+        ? x.state.ai.model || '兼容接口'
+        : act('engine', x.state.ai.provider);
   const configuration = builtin
-    ? `<p class="hint">通过 ${esc(x.state.ai.provider === 'offline' ? '本地摘录' : act('engine', x.state.ai.engine || 'codex'))} 生成私人草稿。</p>`
+    ? `<p class="hint">通过 ${esc(draftProvider)} 生成私人草稿。</p>`
     : `<div class="twocol">${field('engine', '开发工具', select('engine', engines(), engine, previous ? 'disabled' : ''))}${field('model', '模型', input('model', '使用工具默认值', previous?.model || ''))}</div>${heading('工作目录', !previous ? btn('选择目录', 'jobFolder', '', 'FolderOpen', 'text mini') : '')}<div id="jobFolders">${dirs
         .filter((s) => !previous || selected.includes(s.id))
         .map(folderLine)

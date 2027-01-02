@@ -103,13 +103,40 @@ class ComputerUseTest(unittest.TestCase):
     def test_prepare_supports_drag_keys_and_hotkeys_without_executing(self):
         actions = [
             ("drag", {"x1": 10, "y1": 20, "x2": 100, "y2": 120}),
-            ("key", {"key": "RETURN"}),
+            ("key", {"key": "return"}),
             ("hotkey", {"keys": ["COMMAND", "L"]}),
         ]
         for operation, payload in actions:
             plan = self.owner.dispatch("local.computer", {"action": "prepare", "operation": operation, **payload})
             self.assertEqual(plan["operation"], operation)
         self.assertEqual(self.backend.executed, [])
+
+        # Invalid keys must be rejected at prepare() before owner confirmation.
+        with self.assertRaises(Problem) as bad_key:
+            self.owner.dispatch("local.computer", {"action": "prepare", "operation": "key", "key": "BOGUS_KEY"})
+        self.assertEqual(bad_key.exception.code, 400)
+        with self.assertRaises(Problem) as bad_hotkey:
+            self.owner.dispatch(
+                "local.computer",
+                {"action": "prepare", "operation": "hotkey", "keys": ["COMMAND", "BOGUS_KEY"]},
+            )
+        self.assertEqual(bad_hotkey.exception.code, 400)
+
+    def test_sensitive_input_text_is_scrubbed_from_device_store_after_confirm_or_cancel(self):
+        secret_done = "SECRET-TOKEN-AFTER-CONFIRM-9911"
+        p1 = self.owner.dispatch("local.computer", {"action": "prepare", "operation": "input", "text": secret_done})
+        self.owner.dispatch("local.computer", {"action": "confirm", "id": p1["id"]})
+        stored_done = self.owner.local.get("computer", p1["id"])
+        self.assertNotIn("text", stored_done["payload"])
+        self.assertNotIn(secret_done, json.dumps(stored_done, ensure_ascii=False))
+
+        secret_cancel = "SECRET-TOKEN-AFTER-CANCEL-2233"
+        p2 = self.owner.dispatch("local.computer", {"action": "prepare", "operation": "input", "text": secret_cancel})
+        self.owner.dispatch("local.computer", {"action": "cancel", "id": p2["id"]})
+        stored_cancel = self.owner.local.get("computer", p2["id"])
+        self.assertEqual(stored_cancel["status"], "cancelled")
+        self.assertNotIn("text", stored_cancel["payload"])
+        self.assertNotIn(secret_cancel, json.dumps(stored_cancel, ensure_ascii=False))
 
 
 if __name__ == "__main__":

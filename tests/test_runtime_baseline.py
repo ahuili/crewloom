@@ -12,6 +12,7 @@ Covers:
 """
 
 import base64
+import gc
 import json
 import os
 import stat
@@ -21,15 +22,20 @@ import tempfile
 import threading
 import time
 import unittest
+import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from crewloom.automation import run_answer
 from crewloom.base import Problem, dump, now, uid
-from crewloom.brain import Brain, context
+from crewloom.brain import Brain, context, qa_prompt, relevant
+from crewloom.cloud.object_store import default_http_request
 from crewloom.computer import ComputerUse
+from crewloom.contracts import RuntimeRequest
+from crewloom.data import fetch_json
 from crewloom.desktop import Desktop
+from crewloom.local_backend import LocalTeamBackend
 from crewloom.runners import Execution, tool_error
 from crewloom.sources import setup
 
@@ -180,6 +186,21 @@ class RuntimeBaselineTest(unittest.TestCase):
         )
         self.assertNotIn("refs", abstain)
         self.assertIn("没有找到", abstain["body"])
+
+    def test_qa_prompt_adapts_language_without_dataset_specific_rules(self):
+        english = qa_prompt({"question": "What is the exact release date?", "messages": []})
+        self.assertIn("拉丁字母为主", english)
+        self.assertIn("问题的主要语言", english)
+        self.assertIn("数字、日期、单位", english)
+        self.assertNotIn("精简中文答复", english)
+
+        chinese = qa_prompt({"question": "上线日期是哪一天？", "messages": []})
+        self.assertIn("东亚文字为主", chinese)
+        self.assertIn("问题的主要语言", chinese)
+
+        mixed = qa_prompt({"question": "请 explain API 的 timeout？", "messages": []})
+        self.assertIn("问题字符以", mixed)
+        self.assertIn("自适应提示", mixed)
 
     def test_brain_simulated_chat_completions_citations_pending_injection_and_brief(self):
         secret_key = "sk-test-mock-api-secret-99887766"
@@ -573,6 +594,159 @@ print("DeepSeek 完成改动")
         audit_blob = dump(self.owner.local.items("log"))
         self.assertNotIn(sensitive_text, audit_blob)
         self.assertNotIn("sk-fail-key-12345", audit_blob)
+
+    def test_runtime_optimizations_eliminate_redundant_syncs_and_preserve_long_room_security(self):
+        # 1) Long room (>36 posts): query-aware context recovers relevant early posts without leaking restricted/removed/other-room posts.
+        early_fact = self.owner.hub(
+            "post",
+            {"room": self.room, "topic": self.topic, "body": "早期关键事实：Normandy 位于 France，244 篇论文已归档。"},
+        )["post"]
+        removed_fact = self.owner.hub(
+            "post",
+            {"room": self.room, "topic": self.topic, "body": "已撤回的机密：Normandy 内部预算 9999 万。"},
+        )["post"]
+        self.owner.hub("retract", {"post": removed_fact})
+        priv_room = self.owner.hub("room", {"team": self.loc["team"], "name": "隔离私密群", "goal": "私密"})
+        priv_post = self.owner.hub(
+            "post",
+            {"room": priv_room["room"], "topic": priv_room["topic"], "body": "私密群内容：Normandy 隐藏报价 88 万元。"},
+        )["post"]
+        for i in range(42):
+            self.owner.hub("post", {"room": self.room, "topic": self.topic, "body": f"常规进度同步 #{i}：继续推进联调。"})
+
+        state = self.peer.state()
+        # Without query, posts[-36:] drops post 0; with query, early_fact is recovered cleanly.
+        _val_no_q, ids_no_q = context(state, self.room, self.topic, shared=False, limit=36)
+        self.assertNotIn(early_fact, ids_no_q)
+        _val_q, ids_q = context(state, self.room, self.topic, shared=False, limit=36, query="Where is Normandy located?")
+        self.assertIn(early_fact, ids_q)
+        self.assertNotIn(removed_fact, ids_q)
+        self.assertNotIn(priv_post, ids_q)
+
+        # Offline Brain.answer uses query-aware context & improved mixed EN/ZH relevant().
+        ans = Brain(self.peer).answer(
+            state,
+            {"id": "q_long", "room": self.room, "topic": self.topic, "body": "In what country is Normandy located?", "reply": ""},
+        )
+        self.assertEqual(ans["refs"], [early_fact])
+        self.assertIn("France", ans["body"])
+        self.assertNotIn("9999", ans["body"])
+        self.assertNotIn("88", ans["body"])
+
+        # 2) relevant() uses IDF-TF weighting, light English stemming, and short-term boundaries.
+        english_msgs = [
+            {"id": 1, "text": "The theory of there and then in another area was stated in detail."},
+            {"id": 2, "text": "The benchmark corpus contains 244 curated articles from four workshops."},
+        ]
+        ranked = relevant("how many articles are in the dataset?", english_msgs)
+        self.assertEqual([m["id"] for m in ranked], [2])
+
+        # Short 2-3 char tokens must respect word boundaries (e.g. 'roi' must not match 'android').
+        self.assertEqual(relevant("去年广告ROI是多少？", [{"id": 1, "text": "Android client release notes"}]), [])
+
+        # IDF + TF + light stemming ranks rare discriminative evidence ahead of later generic mentions.
+        idf_msgs = [
+            {"id": 1, "text": "Hashtag features use hashtag existence in tweets as an extra hashtag signal."},
+            {"id": 2, "text": "We evaluate baseline features on the validation split."},
+            {"id": 3, "text": "Additional features and error analysis are discussed briefly here."},
+            {"id": 4, "text": "Another note mentioning features and hashtag once in passing."},
+        ]
+        idf_ranked = relevant("What are hashtag features?", idf_msgs)
+        self.assertEqual(idf_ranked[0]["id"], 1)
+
+        stem_msgs = [
+            {"id": 1, "text": "This region has 2.5 million insect species recorded."},
+            {"id": 2, "text": "This region has many known species of plants."},
+        ]
+        stem_ranked = relevant("How many species of insects are in the region?", stem_msgs)
+        self.assertEqual(stem_ranked[0]["id"], 1)
+
+        # 3) LocalTeamBackend.request_runtime executes hub('sync') ONCE and context() ONCE per new request.
+        backend = LocalTeamBackend(self.peer)
+        sync_calls = 0
+        orig_hub = self.peer.hub
+
+        def counting_hub(action, data):
+            nonlocal sync_calls
+            if action == "sync":
+                sync_calls += 1
+            return orig_hub(action, data)
+
+        context_calls = 0
+        orig_context = context
+
+        def counting_context(*args, **kwargs):
+            nonlocal context_calls
+            context_calls += 1
+            return orig_context(*args, **kwargs)
+
+        with (
+            patch.object(self.peer, "hub", side_effect=counting_hub),
+            patch("crewloom.local_backend.context", side_effect=counting_context),
+            patch("crewloom.brain.context", side_effect=counting_context),
+        ):
+            receipt = backend.request_runtime(
+                RuntimeRequest(
+                    team_id=self.loc["team"],
+                    room_id=self.room,
+                    topic_id=self.topic,
+                    actor_id=self.peer.me,
+                    question="In what country is Normandy located?",
+                    idempotency_key="opt_sync_test_0001",
+                    read_only=True,
+                )
+            )
+        self.assertEqual(sync_calls, 1)
+        self.assertEqual(context_calls, 1)
+        self.assertEqual(receipt.citations, [early_fact])
+        self.assertIn("France", receipt.answer)
+
+        # Idempotent replay still validates room permission and never executes a duplicate Brain run.
+        replay = backend.request_runtime(
+            RuntimeRequest(
+                team_id=self.loc["team"],
+                room_id=self.room,
+                topic_id=self.topic,
+                actor_id=self.peer.me,
+                question="In what country is Normandy located?",
+                idempotency_key="opt_sync_test_0001",
+                read_only=True,
+            )
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.request_id, receipt.request_id)
+
+        # Reusing the same idempotency key with a different reply_post_id must conflict (409).
+        with self.assertRaises(Problem) as conflict:
+            backend.request_runtime(
+                RuntimeRequest(
+                    team_id=self.loc["team"],
+                    room_id=self.room,
+                    topic_id=self.topic,
+                    actor_id=self.peer.me,
+                    question="In what country is Normandy located?",
+                    idempotency_key="opt_sync_test_0001",
+                    read_only=True,
+                    reply_post_id=early_fact,
+                )
+            )
+        self.assertEqual(conflict.exception.code, 409)
+
+    def test_http_error_responses_close_underlying_sockets_without_resource_warnings(self):
+        mock = MockChatCompletionsServer(lambda _req: (502, {"error": "upstream failure"}))
+        self.addCleanup(mock.close)
+        gc.collect()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            with self.assertRaises(Problem) as ctx:
+                fetch_json(mock.url + "/chat/completions", {"model": "test", "messages": []}, timeout=5)
+            self.assertEqual(ctx.exception.code, 502)
+            status, body = default_http_request("POST", mock.url + "/chat/completions", {}, b"{}", timeout=5)
+            self.assertEqual(status, 502)
+            self.assertIn(b"upstream failure", body)
+            gc.collect()
+        resource_warnings = [w for w in caught if issubclass(w.category, ResourceWarning)]
+        self.assertEqual(resource_warnings, [])
 
 
 if __name__ == "__main__":

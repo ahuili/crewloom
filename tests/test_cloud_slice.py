@@ -30,7 +30,10 @@ def _http_json(url: str, *, method: str = "GET", body: dict | None = None, heade
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
-        return err.code, json.loads(err.read().decode("utf-8"))
+        try:
+            return err.code, json.loads(err.read().decode("utf-8"))
+        finally:
+            err.close()
 
 
 class CloudSliceTest(unittest.TestCase):
@@ -267,6 +270,53 @@ class CloudSliceTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0)
+
+    def test_local_fallback_download_url_uses_keyed_hmac_not_plain_sha256(self):
+        import hashlib
+        import urllib.parse
+
+        cfg_a = CloudConfig(
+            storage_dir=str(self.root / "local-a"),
+            object_store_backend="local",
+            signing_secret="SECRET-A-0123456789",
+        )
+        cfg_b = CloudConfig(
+            storage_dir=str(self.root / "local-b"),
+            object_store_backend="local",
+            signing_secret="SECRET-B-9876543210",
+        )
+        svc = CloudTeamService(cfg_a)
+        svc.seed_member("team-loc", "alice", role="owner", rooms=["room-1"])
+        payload = b"local-signed-download-test"
+        sha = digest(payload)
+        up = svc.create_upload_session(
+            "team-loc",
+            "alice",
+            {"room_id": "room-1", "filename": "a.txt", "size": len(payload), "mime": "text/plain", "sha256": sha},
+        )
+        rec = svc.complete_upload(
+            "team-loc",
+            "alice",
+            up["upload_id"],
+            {
+                "total_size": len(payload),
+                "sha256": sha,
+                "mime": "text/plain",
+                "parts": [{"part_number": 1, "size": len(payload), "sha256": sha}],
+            },
+        )
+        grant = svc.issue_download("team-loc", "alice", rec["file_id"])
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(grant["url"]).query)
+        sig = qs["sig"][0]
+        unkeyed = hashlib.sha256(
+            f"team-loc:{rec['file_id']}:alice:{grant['permission_version']}:{grant['expires_at']}".encode()
+        ).hexdigest()
+        self.assertNotEqual(sig, unkeyed)
+        other_svc = CloudTeamService(cfg_b)
+        other_sig = other_svc.local_store.sign_download_token(
+            "team-loc", rec["file_id"], "alice", grant["permission_version"], grant["expires_at"]
+        )
+        self.assertNotEqual(sig, other_sig)
 
     def test_compose_files_enforce_single_proxy_exposure_profiles_and_no_orca_runtime_dep(self):
         compose_text = (COMPOSE_DIR / "docker-compose.yml").read_text(encoding="utf-8")

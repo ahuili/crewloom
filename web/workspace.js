@@ -525,8 +525,8 @@ function workbench() {
   );
 }
 function teamSearch() {
-  const item = (title, hint, roomId, topicId, glyph) =>
-    '<button class="workbenchItem" type="button" data-action="selectGroup" data-id="' + esc(roomId) + '" data-topic="' + esc(topicId || '') + '">' + icon(glyph, 16) + '<span class="flex"><b>' + esc(title) + '</b><small>' + esc(hint) + '</small></span>' + icon('ChevronRight', 15) + '</button>';
+  const item = (title, hint, action, id, glyph) =>
+    '<button class="workbenchItem" type="button" data-action="' + esc(action) + '" data-id="' + esc(id) + '">' + icon(glyph, 16) + '<span class="flex"><b>' + esc(title) + '</b><small>' + esc(hint) + '</small></span>' + icon('ChevronRight', 15) + '</button>';
   const form = modal(
     '搜索整个团队',
     input('query', '搜索消息、成果、录音原话或发言人', '', 'required maxlength="200"') + '<div id="teamMatches"></div>',
@@ -534,8 +534,8 @@ function teamSearch() {
     async (data) => {
       const result = await call('search', { team: x.team, query: data.query });
       if (!form.isConnected) return;
-      const posts = result.posts.map((p) => item(label(p, 120), room(p.room)?.name + ' · ' + person(p.author).name + ' · ' + when(p.created), p.room, p.topic, 'MessageSquareText'));
-      const moments = result.moments.map((p) => item(p.body.slice(0, 120) || p.speaker, '会议 · ' + p.speaker + ' · ' + when(p.started), p.room, p.topic, 'Headphones'));
+      const posts = result.posts.map((p) => item(label(p, 120), (room(p.room)?.name || '项目群') + ' · ' + person(p.author).name + ' · ' + when(p.created), 'locate', p.id, 'MessageSquareText'));
+      const moments = result.moments.map((p) => item(p.body.slice(0, 120) || p.speaker, (room(p.room)?.name || '项目群') + ' · 会议 · ' + p.speaker + ' · ' + when(p.started), 'recordedWords', p.meeting + '.' + p.id, 'Headphones'));
       $('#teamMatches', form).innerHTML = posts.length || moments.length ? heading('消息与录音') + moments.concat(posts).join('') : empty('没有匹配的内容', '换一个关键词试试。');
       return false;
     },

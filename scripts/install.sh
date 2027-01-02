@@ -38,6 +38,7 @@ else
     [[ -n "$tag" ]] || { echo "没有找到 Crewloom Release。" >&2; exit 1; }
     VERSION="${tag#v}"
   else
+    VERSION="${VERSION#v}"
     tag="v$VERSION"
   fi
   version_label="$VERSION"
@@ -60,6 +61,9 @@ mkdir "$tmp/unpacked"
 ditto -x -k "$tmp/app.zip" "$tmp/unpacked"
 src="$tmp/unpacked/$APP_NAME"
 [[ -d "$src" ]] || { echo "ZIP 里没有 $APP_NAME。" >&2; exit 1; }
+bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$src/Contents/Info.plist" 2>/dev/null || true)"
+[[ "$bundle_id" == "app.crewloom.desktop" ]] || { echo "安装包 Bundle ID 异常：$bundle_id" >&2; exit 1; }
+codesign --verify --deep --strict "$src" >/dev/null 2>&1 || { echo "安装包代码签名校验失败。" >&2; exit 1; }
 
 if [[ ! -d "$DEST" ]]; then
   parent="$(dirname "$DEST")"
@@ -74,6 +78,13 @@ if [[ ! -w "$DEST" ]]; then
 fi
 mkdir -p "$DEST"
 target="$DEST/$APP_NAME"
+staged="$DEST/.Crewloom.app.new.$$"
+backup="$DEST/.Crewloom.app.old.$$"
+trap 'rm -rf "$tmp" "$staged"' EXIT
+
+rm -rf "$staged" "$backup"
+ditto "$src" "$staged"
+xattr -dr com.apple.quarantine "$staged" 2>/dev/null || true
 
 if pgrep -f "$target/Contents/MacOS/Crewloom" >/dev/null 2>&1; then
   echo "▸ 退出正在运行的 Crewloom…"
@@ -84,9 +95,18 @@ if pgrep -f "$target/Contents/MacOS/Crewloom" >/dev/null 2>&1; then
   done
 fi
 
-rm -rf "$target"
-ditto "$src" "$target"
-xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
+if [[ -d "$target" ]]; then
+  mv "$target" "$backup"
+fi
+if mv "$staged" "$target"; then
+  rm -rf "$backup"
+else
+  if [[ -d "$backup" && ! -e "$target" ]]; then
+    mv "$backup" "$target" || true
+  fi
+  echo "安装替换失败，已保留原应用。" >&2
+  exit 1
+fi
 echo "✓ 已安装 Crewloom $version_label 到 $target"
 
 if [[ -z "$NO_OPEN" ]]; then

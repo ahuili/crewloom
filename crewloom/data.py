@@ -76,7 +76,9 @@ def fetch_json(url, body=None, bearer="", timeout=25, headers=None):
         with client.open(request, timeout=timeout) as response:
             return json.loads(response.read(4 * 1024 * 1024))
     except urllib.error.HTTPError as error:
-        raise Problem(f"接口返回 HTTP {error.code}，请核对地址和权限。", 502)
+        code = error.code
+        error.close()
+        raise Problem(f"接口返回 HTTP {code}，请核对地址和权限。", 502)
     except (OSError, ValueError, urllib.error.URLError):
         raise Problem("接口未响应或返回格式错误，请检查连接。", 502)
 

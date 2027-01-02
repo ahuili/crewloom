@@ -10,7 +10,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 dest="$tmp/Applications"
 
-sh -n scripts/install.sh
+bash -n scripts/install.sh
 CREWLOOM_ZIP="$ZIP" CREWLOOM_DEST="$dest" CREWLOOM_NO_OPEN=1 scripts/install.sh
 [[ -d "$dest/Crewloom.app" ]]
 
@@ -20,6 +20,22 @@ CREWLOOM_ZIP="$ZIP" CREWLOOM_DEST="$dest" CREWLOOM_NO_OPEN=1 scripts/install.sh
 codesign --verify --deep --strict "$dest/Crewloom.app"
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$dest/Crewloom.app/Contents/Info.plist")"
 [[ "$bundle_id" == "app.crewloom.desktop" ]]
+
+# Verify an invalid bundle is rejected before touching the existing installed app.
+touch "$dest/Crewloom.app/Contents/keep-me"
+mkdir -p "$tmp/bad/Crewloom.app/Contents"
+cat >"$tmp/bad/Crewloom.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.invalid</string></dict></plist>
+PLIST
+(cd "$tmp/bad" && ditto -c -k --keepParent Crewloom.app "$tmp/bad.zip")
+if CREWLOOM_ZIP="$tmp/bad.zip" CREWLOOM_DEST="$dest" CREWLOOM_NO_OPEN=1 scripts/install.sh >/dev/null 2>&1; then
+  echo "invalid bundle unexpectedly succeeded" >&2
+  exit 1
+fi
+[[ -e "$dest/Crewloom.app/Contents/keep-me" ]]
+rm -f "$dest/Crewloom.app/Contents/keep-me"
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   CREWLOOM_ZIP="$ZIP" CREWLOOM_DEST="$tmp/Applications-2" CREWLOOM_NO_OPEN=1 scripts/install.sh >/dev/null

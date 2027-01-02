@@ -108,7 +108,7 @@ async function sources() {
 async function computer() {
   const f = modal(
     'Computer Use',
-    '<p class="hint">Crewloom 直接读取当前桌面状态。点击、输入、滚动、拖拽和按键都会先生成一次性动作，只有你确认后才执行。</p><div id="computerState"><small>正在读取当前桌面…</small></div><div class="row wrap spacedTop">' + btn('读取截图', 'computerScreenshot', '', 'MonitorPlay', 'chip') + '</div><div id="computerPreview"></div>' +
+    '<p class="hint">Crewloom 直接读取当前桌面状态。点击、输入、滚动、拖拽和按键都会先生成一次性动作，只有你确认后才执行。</p><div id="computerState"><small>正在读取当前桌面…</small></div><div class="row wrap spacedTop">' + btn('刷新状态', 'computerRefresh', '', 'RotateCcw', 'chip') + btn('读取截图', 'computerScreenshot', '', 'MonitorPlay', 'chip') + '</div><div id="computerPreview"></div>' +
       heading('动作', btn('点击', 'computerClick', '', 'MousePointerClick', 'chip') + btn('输入文本', 'computerInput', '', 'PencilLine', 'chip') + btn('滚动', 'computerScroll', '', 'ChevronDown', 'chip') + btn('拖拽', 'computerDrag', '', 'GitCompareArrows', 'chip') + btn('按键', 'computerKey', '', 'CornerDownRight', 'chip') + btn('快捷键', 'computerHotkey', '', 'Settings2', 'chip')),
     '',
     null,
@@ -139,10 +139,10 @@ async function computer() {
       image.style.borderRadius = '12px';
       $('#computerPreview', f).replaceChildren(image);
     },
-    computerClick: () => computerForm('click', field('x', '横坐标', input('x', '例如 640', '', 'required')) + field('y', '纵坐标', input('y', '例如 420', '', 'required')) + field('button', '鼠标按键', select('button', [['left', '左键'], ['right', '右键']], 'left'))),
+    computerClick: () => computerForm('click', field('x', '横坐标', input('x', '例如 640', '', 'type="number" step="any" required')) + field('y', '纵坐标', input('y', '例如 420', '', 'type="number" step="any" required')) + field('button', '鼠标按键', select('button', [['left', '左键'], ['right', '右键']], 'left'))),
     computerInput: () => computerForm('input', field('text', '输入文本', area('text', '文本只用于这一次动作，不进入审计正文。', '', 'rows="4" maxlength="8000" required'))),
-    computerScroll: () => computerForm('scroll', field('delta', '滚动量', input('delta', '正数向上，负数向下', '480', 'required'))),
-    computerDrag: () => computerForm('drag', '<div class="twocol">' + field('x1', '起点横坐标', input('x1', '例如 300', '', 'required')) + field('y1', '起点纵坐标', input('y1', '例如 400', '', 'required')) + field('x2', '终点横坐标', input('x2', '例如 900', '', 'required')) + field('y2', '终点纵坐标', input('y2', '例如 650', '', 'required')) + '</div>'),
+    computerScroll: () => computerForm('scroll', field('delta', '滚动量', input('delta', '正数向上，负数向下', '480', 'type="number" step="1" required'))),
+    computerDrag: () => computerForm('drag', '<div class="twocol">' + field('x1', '起点横坐标', input('x1', '例如 300', '', 'type="number" step="any" required')) + field('y1', '起点纵坐标', input('y1', '例如 400', '', 'type="number" step="any" required')) + field('x2', '终点横坐标', input('x2', '例如 900', '', 'type="number" step="any" required')) + field('y2', '终点纵坐标', input('y2', '例如 650', '', 'type="number" step="any" required')) + '</div>'),
     computerKey: () => computerForm('key', field('key', '按键', input('key', '例如 RETURN、ESCAPE、LEFT', '', 'required'))),
     computerHotkey: () => computerForm('hotkey', field('keys', '快捷键组合', input('keys', '例如 COMMAND+L', '', 'required'))),
   });
@@ -155,13 +155,33 @@ function computerForm(operation, content) {
     '生成一次性动作',
     async (data) => {
       const payload = { action: 'prepare', operation, ...data };
+      for (const fieldKey of ['x', 'y', 'delta', 'x1', 'y1', 'x2', 'y2']) {
+        if (fieldKey in data) {
+          const parsed = Number(data[fieldKey]);
+          if (!Number.isFinite(parsed)) throw Error('请输入有效的数字坐标或滚动量。');
+          payload[fieldKey] = parsed;
+        }
+      }
       if (operation === 'hotkey') payload.keys = data.keys.split('+').map((key) => key.trim()).filter(Boolean);
       const plan = await call('local.computer', payload);
-      ask('确认 Computer Use', plan.summary + '。确认后只执行一次，执行记录会写入本机审计。', '确认执行', async () => {
-        await call('local.computer', { action: 'confirm', id: plan.id });
-        message('Computer Use 动作已执行');
-        await computer();
-      }, { danger: operation === 'input' });
+      let settled = false;
+      ask(
+        '确认 Computer Use',
+        plan.summary + '。确认后只执行一次，执行记录会写入本机审计。',
+        '确认执行',
+        async () => {
+          settled = true;
+          await call('local.computer', { action: 'confirm', id: plan.id });
+          message('Computer Use 动作已执行');
+          await computer();
+        },
+        {
+          danger: operation === 'input',
+          cleanup: () => {
+            if (!settled) call('local.computer', { action: 'cancel', id: plan.id }).catch(() => {});
+          },
+        },
+      );
       return false;
     },
     { back: computer },

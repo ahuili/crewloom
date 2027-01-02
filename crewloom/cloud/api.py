@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import re
 import signal
@@ -250,7 +249,7 @@ class CloudTeamService:
             require(entry is not None and entry["team_id"] == team_id, "上传会话不存在。", 404)
             require(entry["actor_id"] == actor_id, "仅上传发起人可完成该会话。", 403)
             require(not entry["completed"], "上传会话已完成。", 409)
-            self._require_member(team_id, actor_id, room_id=entry["room_id"])
+            member = self._require_member(team_id, actor_id, room_id=entry["room_id"])
             session = entry["session"]
             parts_raw = data.get("parts") or []
             require(isinstance(parts_raw, list) and bool(parts_raw), "缺少分片清单。", 400)
@@ -300,7 +299,7 @@ class CloudTeamService:
                     payload={"file_id": file_id, "room_id": entry["room_id"]},
                     idempotency_key="idx_" + file_id,
                     actor_id=actor_id,
-                    permission_version=self._require_member(team_id, actor_id)["permission_version"],
+                    permission_version=member["permission_version"],
                 )
             )
             return dict(record)
@@ -330,9 +329,13 @@ class CloudTeamService:
                 "permission_version": grant.permission_version,
             }
         expires_at = now() + 300_000
-        sig = hashlib.sha256(
-            f"{team_id}:{file_id}:{actor_id}:{member['permission_version']}:{expires_at}".encode()
-        ).hexdigest()
+        sig = self.local_store.sign_download_token(
+            team_id,
+            file_id,
+            actor_id,
+            member["permission_version"],
+            expires_at,
+        )
         return {
             "file_id": file_id,
             "team_id": team_id,

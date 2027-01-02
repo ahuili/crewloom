@@ -523,9 +523,14 @@ class Session:
             pending = self.local.get("computer", key)
             require(pending, "这项 Computer Use 请求已失效。", 409)
             require(pending["status"] == "pending", "这项 Computer Use 请求已经处理过。", 409)
-            require(pending["expires"] > time.time_ns() // 1_000_000, "确认窗口已过期，请重新准备。", 409)
+            if pending["expires"] <= time.time_ns() // 1_000_000:
+                pending["status"] = "expired"
+                pending["payload"].pop("text", None)
+                self.local.put("computer", pending)
+                raise Problem("确认窗口已过期，请重新准备。", 409)
             if action == "cancel":
                 pending["status"] = "cancelled"
+                pending["payload"].pop("text", None)
                 self.local.put("computer", pending)
                 self.audit("Computer Use", "", self.app.computer.audit_detail(pending["operation"], pending["payload"], "已取消"))
                 return {"cancelled": True}
@@ -535,15 +540,18 @@ class Session:
         try:
             result = self.app.computer.execute(pending)
         except Problem as exc:
+            pending["payload"].pop("text", None)
             pending.update(status="failed", error=str(exc))
             self.local.put("computer", pending)
             self.audit("Computer Use", "", self.app.computer.audit_detail(pending["operation"], pending["payload"], "失败"))
             raise
         except Exception as exc:
+            pending["payload"].pop("text", None)
             pending.update(status="failed", error="provider error")
             self.local.put("computer", pending)
             self.audit("Computer Use", "", self.app.computer.audit_detail(pending["operation"], pending["payload"], "失败"))
             raise Problem("Computer Use provider 执行失败，请重新读取桌面状态。", 409) from exc
+        pending["payload"].pop("text", None)
         pending.update(status="done", result=result)
         self.local.put("computer", pending)
         self.audit("Computer Use", "", self.app.computer.audit_detail(pending["operation"], pending["payload"], "已执行"))

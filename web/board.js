@@ -243,7 +243,12 @@ function board() {
   if (!t) return '';
   const list = permitted();
   const r = x.brief?.topic === x.topic && x.brief?.focus === x.focus ? x.brief : null;
-  const provider = x.state.ai.provider === 'offline' ? '本地' : act('engine', x.state.ai.engine || x.state.ai.provider);
+  const provider =
+    x.state.ai.provider === 'offline'
+      ? '本地'
+      : x.state.ai.provider === 'api'
+        ? x.state.ai.model || '兼容接口'
+        : act('engine', x.state.ai.provider);
   const isCustom = !presets.includes(x.focus);
   const items = product().filter((v) => t.products.includes(v.name));
   const repos = product('repos').filter((v) => t.repos.includes(v.name));

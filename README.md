@@ -102,21 +102,27 @@ open output/Crewloom.app
 
 ## 双模式架构规划
 
-Crewloom 保留本机主机模式，并已完成云端单服务器 Docker Compose 的第一、二阶段适配器实现（PostgreSQL `TeamBackend` 持久化、Redis `JobQueue` 原子 Lua 租约队列、MinIO S3v4 与阿里云 OSS V4 服务端分片初始化、分片完成与短期预签名、本机 Runtime 基线、合成 benchmark 以及基于 QASPER v0.3 `dev` 切片的公开数据集评测入口）。当前正式桌面入口仍是本机主机模式，真实容器栈联调、真实 OSS 联调、云端 OIDC 认证、主机迁移、公网 TLS、24 小时 soak 和桌面端接入仍在后续阶段。完整边界、迁移策略、OSS/S3 文件分层和团队 Runtime 设计见[云端与本机团队架构](./docs/云端与本机团队架构.md)。公开数据集来源校验、Codex GPT 实测口径与比较规则见[Agent Runtime 基准测试方案](./docs/Agent-Runtime-基准测试方案.md)。Neon 的开发范围和验收条件见[Neon 实施任务书](./docs/Neon-实施任务书.md)。
+Crewloom 保留本机主机模式，并已完成云端单服务器 Docker Compose 的第一、二阶段适配器实现（PostgreSQL `TeamBackend` 持久化、Redis `JobQueue` 原子 Lua 租约队列、MinIO S3v4 与阿里云 OSS V4 服务端分片初始化、分片完成与短期预签名、本机 Runtime 基线、合成 benchmark 以及基于 QASPER v0.3 / SQuAD v2.0 / CMRC 2018 / BoolQ / DRCD 固定切片的多数据集公开基准与本机可比对照入口）。当前正式桌面入口仍是本机主机模式，真实容器栈联调、真实 OSS 联调、云端 OIDC 认证、主机迁移、公网 TLS、24 小时 soak 和桌面端接入仍在后续阶段。完整边界、迁移策略、OSS/S3 文件分层和团队 Runtime 设计见[云端与本机团队架构](./docs/云端与本机团队架构.md)。公开数据集来源校验、默认 Codex GPT 与本机可比对照结果及局限见[Agent Runtime 基准测试方案](./docs/Agent-Runtime-基准测试方案.md)。Neon 的开发范围和验收条件见[Neon 实施任务书](./docs/Neon-实施任务书.md)。
 
-公开数据集基准（不把受限或大型数据集提交进仓库，自动下载至 `.work/datasets/` 并校验 SHA-256）：
+公开数据集基准（不把受限或大型数据集及原始结果提交进仓库，自动下载至 `.work/datasets/` 并校验 SHA-256，原始 JSONL 落盘至 `.work/public-benchmark/raw/`；所有公开数据结果均为各 50 题固定切片、共 250 题，仍不代表全量数据集榜单）：
 
 ```sh
 # 离线 CI smoke（零网络、固定模拟 Codex CLI）
 .work/runtime/bin/python -m crewloom.public_benchmark --mode smoke --format both --out-dir .work/public-benchmark
 
-# 真实 Codex CLI（固定 GPT 模型）运行 QASPER v0.3 dev 10 题切片（缺少登录或网络时返回 blocked）
-.work/runtime/bin/python -m crewloom.public_benchmark --mode live --format both --out-dir .work/public-benchmark
+# 真实 Codex CLI（Crewloom Runtime 默认 GPT 模型）运行单个公开数据集 50 题固定切片（可用 --slice-size 10 缩小）
+.work/runtime/bin/python -m crewloom.public_benchmark --mode live --dataset qasper --format both --out-dir .work/public-benchmark
+
+# 多数据集（QASPER / SQuAD v2.0 / CMRC 2018 / BoolQ / DRCD，各 50 题）x 本机适配器可比对照矩阵（缺少登录或配置时返回 blocked，metrics=null）
+.work/runtime/bin/python -m crewloom.public_benchmark --mode matrix --dataset all --workers 4 --format both --out-dir .work/public-benchmark
+
+# DeepSeek Harness 使用本机配置的第一个 DeepSeek 模型，或显式指定模型
+.work/runtime/bin/python -m crewloom.public_benchmark --mode matrix --dataset all --adapters crewloom-deepseek --deepseek-model llm-ty3sjy7poi4koa02-cn-beijing-maas-aliyuncs/deepseek-v4.1-flash-1214 --limit 10 --format both --out-dir .work/public-benchmark-deepseek
 ```
 
 ## 本轮验证范围
 
-- 83 项自动化回归测试通过。已在一台 Mac 上通过独立进程、浏览器账号和 TLS 验证多人协作、同名 @、权限变化、成果版本和跨群撤回，并覆盖 Computer Use 的只读探测、主人确认、一次性执行、账号隔离和敏感文本审计边界、本机 Agent 探测和 DeepSeek Harness CLI 边界，以及 PostgreSQL、Redis Lua 租约、S3/OSS 分片初始化与服务端完成、QASPER 公开数据集 benchmark 的阻断与 smoke 回归。覆盖 390 至 2560 像素的 14 档窗口宽度。
+- 92 项自动化回归测试全部零告警通过（含 `-W error::ResourceWarning` 校验）。已在一台 Mac 上通过独立进程、浏览器账号和 TLS 验证多人协作、同名 @、权限变化、成果版本和跨群撤回，并覆盖 Computer Use 的只读探测、主人确认、一次性执行、账号隔离、按键校验与敏感文本落盘清理边界、本机 Agent 探测和 DeepSeek Harness CLI 边界，以及 PostgreSQL、Redis Lua 租约、S3/OSS 分片初始化与服务端完成、本地回退下载 HMAC 签名、HTTP 错误响应 socket 关闭、本机 Runtime 同步去重与 IDF-TF 长群检索优化、问题语言自适应 QA 提示词、5 数据集各 50 题固定切片公开基准（QASPER / SQuAD v2.0 / CMRC 2018 / BoolQ / DRCD）与评估器校准回归。DeepSeek Harness 通过临时模型覆盖、单路执行和瞬时空响应重试接入基准。覆盖 390 至 2560 像素的 14 档窗口宽度。
 - 使用合成中文音频验证千问实时字幕、本机听写、会中简报、纠错、重转写、回听、断线恢复和报告更新。三段样本在连接建立后从开始送入音频到收到第一段中间文字约 0.43 至 0.47 秒。一次长录音在第 32 秒交由另一账号从原文件续接，最终时长 96.111 秒，群里有一份纪要。另经 Swift 音频转换和 WKWebView 消息桥验证合成输入。设备锁屏期间，麦克风实录、系统目录面板的最终人工确认和两台实体 Mac 之间的协作仍待验证。
 - 使用临时 Git 仓库和本机 PostgreSQL 汇总数据，验证只读统计、业务过滤、资料仓库冲突和重试。实际运行 Codex 修改示例代码、测试、退回续接和再次验收。Antigravity 已实测运行及续接。部分失败、渠道回执和兼容 API 使用受控测试输入。
 - 真实 Gitee、Hologres、飞书和企业微信仍待各自环境联调。Claude Code 账号当前停用，WorkBuddy 尚未登录。Orca 已核对本机命令接口，完整外部项目接力仍待验证。

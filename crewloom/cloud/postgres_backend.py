@@ -9,7 +9,6 @@ state, and sanitized runtime audit records.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import re
 from collections.abc import Callable, Iterator
@@ -842,9 +841,13 @@ class PostgresTeamBackend:
             }
 
         expires_at = now() + max(1_000, expires_in_ms)
-        sig = hashlib.sha256(
-            f"{team_id}:{file_id}:{actor_id}:{member['permission_version']}:{expires_at}".encode()
-        ).hexdigest()
+        sig = self.local_store.sign_download_token(
+            team_id,
+            file_id,
+            actor_id,
+            member["permission_version"],
+            expires_at,
+        )
         return {
             "file_id": file_id,
             "team_id": team_id,

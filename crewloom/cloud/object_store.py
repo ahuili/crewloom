@@ -67,7 +67,10 @@ def default_http_request(
         with opener.open(req, timeout=timeout) as resp:
             return int(resp.status), resp.read(2 * 1024 * 1024)
     except urllib.error.HTTPError as err:
-        return int(err.code), err.read(256 * 1024)
+        try:
+            return int(err.code), err.read(256 * 1024)
+        finally:
+            err.close()
     except (OSError, urllib.error.URLError) as exc:
         raise Problem("连接对象存储初始化分片上传失败。", 502) from exc
 

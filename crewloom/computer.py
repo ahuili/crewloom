@@ -103,6 +103,17 @@ KEY_CODES = {
 }
 
 
+MODIFIER_FLAGS = {
+    "SHIFT": 0x00020000,
+    "CONTROL": 0x00040000,
+    "CTRL": 0x00040000,
+    "OPTION": 0x00080000,
+    "ALT": 0x00080000,
+    "COMMAND": 0x00100000,
+    "FUNCTION": 0x00800000,
+}
+
+
 def _number(data, key, maximum=10000):
     value = data.get(key)
     require(isinstance(value, (int, float)) and not isinstance(value, bool), "坐标或滚动量无效。", 400)
@@ -154,15 +165,24 @@ class MacAccessibilityBackend:
         g.CGEventCreateKeyboardEvent.restype = c_void_p
         g.CGEventCreateKeyboardEvent.argtypes = [c_void_p, ctypes.c_uint16, c_bool]
         g.CGEventKeyboardSetUnicodeString.argtypes = [c_void_p, ctypes.c_ulong, c_void_p]
+        g.CGEventSetFlags.argtypes = [c_void_p, ctypes.c_uint64]
         g.CGEventPost.argtypes = [c_uint32, c_void_p]
         g.CGEventSetIntegerValueField.argtypes = [c_void_p, c_uint32, ctypes.c_int64]
         g.CGEventCreateScrollWheelEvent.restype = c_void_p
         g.CGEventCreateScrollWheelEvent.argtypes = [c_void_p, ctypes.c_uint32, ctypes.c_uint32, c_int]
+        g.CGMainDisplayID.restype = c_uint32
         g.CGDisplayPixelsWide.argtypes = [c_uint32]
         g.CGDisplayPixelsWide.restype = c_uint32
         g.CGDisplayPixelsHigh.argtypes = [c_uint32]
         g.CGDisplayPixelsHigh.restype = c_uint32
         self.services.AXIsProcessTrusted.restype = c_bool
+
+    def _screen_size(self):
+        display_id = self.graphics.CGMainDisplayID()
+        return {
+            "width": int(self.graphics.CGDisplayPixelsWide(display_id)),
+            "height": int(self.graphics.CGDisplayPixelsHigh(display_id)),
+        }
 
     def _release(self, event):
         if event:
@@ -220,10 +240,7 @@ end tell
             "trusted": trusted,
             "frontmost": app,
             "windows": windows,
-            "screen": {
-                "width": int(self.graphics.CGDisplayPixelsWide(0)),
-                "height": int(self.graphics.CGDisplayPixelsHigh(0)),
-            },
+            "screen": self._screen_size(),
             "capabilities": ["screenshot", *MUTATIONS],
             "message": "只读状态已读取。输入动作仍需主人确认。",
         }
@@ -246,11 +263,12 @@ end tell
             if result.returncode or not path.stat().st_size:
                 raise Problem("读取屏幕截图失败，请检查屏幕录制权限。", 409)
             data = path.read_bytes()
+        screen = self._screen_size()
         return {
             "mime": "image/png",
             "data": base64.b64encode(data).decode("ascii"),
-            "width": int(self.graphics.CGDisplayPixelsWide(0)),
-            "height": int(self.graphics.CGDisplayPixelsHigh(0)),
+            "width": screen["width"],
+            "height": screen["height"],
         }
 
     def _post_mouse(self, event_type, x, y, button=0, click_state=1):
@@ -273,24 +291,40 @@ end tell
             self._post_mouse(up, x, y, which, click_state)
 
     def _text(self, text):
-        encoded = text.encode("utf-16-le")
-        units = (ctypes.c_uint16 * (len(encoded) // 2)).from_buffer_copy(encoded)
-        for is_down in (True, False):
-            event = self.graphics.CGEventCreateKeyboardEvent(None, 0, is_down)
-            require(event, "无法创建键盘事件。", 409)
-            try:
-                self.graphics.CGEventKeyboardSetUnicodeString(event, len(units), units)
-                self.graphics.CGEventPost(0, event)
-            finally:
-                self._release(event)
+        # CGEventKeyboardSetUnicodeString caps each event at 20 UTF-16 code units.
+        chunk = []
+        chunk_units = 0
+        chunks = []
+        for ch in text:
+            units_needed = len(ch.encode("utf-16-le")) // 2
+            if chunk and chunk_units + units_needed > 20:
+                chunks.append("".join(chunk))
+                chunk, chunk_units = [], 0
+            chunk.append(ch)
+            chunk_units += units_needed
+        if chunk:
+            chunks.append("".join(chunk))
+        for piece in chunks:
+            encoded = piece.encode("utf-16-le")
+            units = (ctypes.c_uint16 * (len(encoded) // 2)).from_buffer_copy(encoded)
+            for is_down in (True, False):
+                event = self.graphics.CGEventCreateKeyboardEvent(None, 0, is_down)
+                require(event, "无法创建键盘事件。", 409)
+                try:
+                    self.graphics.CGEventKeyboardSetUnicodeString(event, len(units), units)
+                    self.graphics.CGEventPost(0, event)
+                finally:
+                    self._release(event)
 
-    def _key_event(self, name, is_down):
+    def _key_event(self, name, is_down, flags=0):
         key = name.upper()
         code = KEY_CODES.get(key)
         require(code is not None, "不支持这个按键。", 400)
         event = self.graphics.CGEventCreateKeyboardEvent(None, code, is_down)
         require(event, "无法创建键盘事件。", 409)
         try:
+            if flags:
+                self.graphics.CGEventSetFlags(event, flags)
             self.graphics.CGEventPost(0, event)
         finally:
             self._release(event)
@@ -300,14 +334,17 @@ end tell
         self._key_event(name, False)
 
     def _hotkey(self, keys):
-        modifiers = [key for key in keys[:-1] if key.upper() in {"COMMAND", "SHIFT", "OPTION", "ALT", "CONTROL", "CTRL", "FUNCTION"}]
+        modifiers = [key.upper() for key in keys[:-1] if key.upper() in MODIFIER_FLAGS]
         key = keys[-1]
+        flags = 0
         for modifier in modifiers:
-            self._key_event(modifier, True)
-        self._key_event(key, True)
-        self._key_event(key, False)
+            flags |= MODIFIER_FLAGS[modifier]
+            self._key_event(modifier, True, flags)
+        self._key_event(key, True, flags)
+        self._key_event(key, False, flags)
         for modifier in reversed(modifiers):
-            self._key_event(modifier, False)
+            flags &= ~MODIFIER_FLAGS[modifier]
+            self._key_event(modifier, False, flags)
 
     def execute(self, plan):
         require(bool(self.services.AXIsProcessTrusted()), "请先在系统设置中允许 Crewloom 使用辅助功能。", 409)
@@ -328,7 +365,7 @@ end tell
             self._post_mouse(5, payload["x1"], payload["y1"], 0)
             self._post_mouse(1, payload["x1"], payload["y1"], 0)
             time.sleep(0.02)
-            self._post_mouse(5, payload["x2"], payload["y2"], 0)
+            self._post_mouse(6, payload["x2"], payload["y2"], 0)
             self._post_mouse(2, payload["x2"], payload["y2"], 0)
         elif operation == "key":
             self._key(payload["key"])
@@ -381,13 +418,21 @@ class ComputerUse:
         elif operation == "drag":
             payload.update(x1=_number(data, "x1"), y1=_number(data, "y1"), x2=_number(data, "x2"), y2=_number(data, "y2"))
         elif operation == "key":
-            payload["key"] = val(data, "key", 20, True)
+            key = val(data, "key", 20, True).upper()
+            require(key in KEY_CODES, "不支持这个按键。", 400)
+            payload["key"] = key
         elif operation == "hotkey":
             keys = data.get("keys")
             require(isinstance(keys, list) and 1 < len(keys) <= 4, "快捷键组合无效。", 400)
             normalized = [val({"key": item}, "key", 20, True).upper() for item in keys]
-            modifiers = {"COMMAND", "SHIFT", "OPTION", "ALT", "CONTROL", "CTRL", "FUNCTION"}
-            require(all(key in modifiers for key in normalized[:-1]) and normalized[-1] not in modifiers, "快捷键组合无效。", 400)
+            modifiers = set(MODIFIER_FLAGS)
+            require(
+                all(key in modifiers for key in normalized[:-1])
+                and normalized[-1] not in modifiers
+                and normalized[-1] in KEY_CODES,
+                "快捷键组合无效。",
+                400,
+            )
             payload["keys"] = normalized
         return {
             "operation": operation,

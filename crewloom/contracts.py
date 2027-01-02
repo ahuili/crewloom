@@ -366,6 +366,16 @@ class LocalObjectStore:
     def _sign(self, payload: str) -> str:
         return hmac.new(self._secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()
 
+    def sign_download_token(
+        self,
+        team_id: str,
+        file_id: str,
+        actor_id: str,
+        permission_version: int,
+        expires_at: int,
+    ) -> str:
+        return self._sign(f"DL:{team_id}:{file_id}:{actor_id}:{permission_version}:{expires_at}")
+
     def _object_path(self, team_id: str, object_key: str) -> Path:
         _validate_tenant_key(team_id, object_key)
         target = (self.objects_dir / object_key).resolve()
